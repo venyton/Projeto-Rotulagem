@@ -7,6 +7,7 @@ import {
   calculatePreparedProduct,
   normalizeManualMicronutrients,
   getEnergyCalculationIssues,
+  getReviewedEnergyIssues,
   type SelectedIngredient,
 } from "./nutrients";
 
@@ -93,6 +94,25 @@ test("preparo soma quantidades adicionadas em decimal", () => {
   assert.equal(result.memorial.addedIngredientsWeight, 0.3);
 });
 
+test("preparo usa energia revisada e rendimento final", () => {
+  const powder = ingredient({ carbs: 10, protein: 0, fatTotal: 0, fiber: 0, customNutrients: {}, energyComposition: { status: "absent" } });
+  const water = ingredient({ carbs: 0, protein: 0, fatTotal: 0, fiber: 0, customNutrients: {}, energyComposition: { status: "absent" } });
+  const result = calculatePreparedProduct({
+    powderIngredients: [{ ingredient: powder, quantity: 100, isAddedSugar: false }],
+    preparationIngredients: [{ ingredient: water, quantity: 100, isAddedSugar: false }],
+    powderPortionSize: 10, powderBatchWeight: 100, readyPortionSize: 20, finalYield: 100, preparationInstructions: "",
+  });
+  assert.equal(result.per100g.energy, 40);
+  assert.equal(result.perPortion.energy, 4);
+});
+
+test("validação de exportação exige revisão para cada ingrediente", () => {
+  const source = ingredient({ carbs: 10, fiber: 0, customNutrients: {} });
+  const item = { ingredient: source, quantity: 100, isAddedSugar: false };
+  assert.match(getReviewedEnergyIssues([item])[0], /Informe se/);
+  assert.deepEqual(getReviewedEnergyIssues([{ ...item, energyCompositionOverride: { status: "absent" } }]), []);
+});
+
 test("manual micronutrients replace the 100 g value and scale the portion", () => {
   const calculation = calculateRecipe([
     { ingredient: ingredient(), quantity: 100, isAddedSugar: false },
@@ -122,6 +142,42 @@ test("energia com maltitol usa o carboidrato restante uma única vez", () => {
   const result = calculateRecipe([{ ingredient: ingredient({ carbs: 30, protein: 1, fatTotal: 2, fiber: 0, customNutrients: { Maltitol: { value: 28, unit: "g" } } }), quantity: 100, isAddedSugar: false }], 50);
   assert.ok(Math.abs(result.per100g.energy - 88.8) < 1e-10);
   assert.ok(Math.abs(result.perPortion.energy - 44.4) < 1e-10);
+});
+
+test("exemplo de eritritol preserva carboidratos e calcula 246 kcal", () => {
+  const source = ingredient({ carbs: 53, protein: 6, fatTotal: 10, fiber: 0, customNutrients: { Eritritol: { value: 20, unit: "g" } } });
+  const items = [{ ingredient: source, quantity: 100, isAddedSugar: false }];
+  const result = calculateRecipe(items, 100);
+  assert.equal(result.per100g.carbs, 53);
+  assert.equal(result.per100g.energy, 246);
+  assert.deepEqual(getEnergyCalculationIssues(items), []);
+});
+
+test("concentração de eritritol acompanha a quantidade do ingrediente na fórmula", () => {
+  const erythritol = ingredient({ carbs: 100, protein: 0, fatTotal: 0, fiber: 0, customNutrients: { Eritritol: { value: 100, unit: "g" } } });
+  const other = ingredient({ carbs: 0, protein: 0, fatTotal: 0, fiber: 0, customNutrients: {} });
+  const result = calculateRecipe([{ ingredient: erythritol, quantity: 24, isAddedSugar: false }, { ingredient: other, quantity: 76, isAddedSugar: false }], 100);
+  assert.equal(result.per100g.carbs, 24);
+  assert.equal(result.per100g.customNutrients.Eritritol.value, 24);
+  assert.equal(result.per100g.energy, 0);
+});
+
+test("revisão substitui constituintes antigos no cálculo e acompanha a fórmula", () => {
+  const source = ingredient({ carbs: 100, protein: 0, fatTotal: 0, fiber: 0, customNutrients: { Eritritol: { value: 90, unit: "g" }, "Polióis totais": { value: 95, unit: "g" } }, energyComposition: { status: "present", complete: true, components: { eritritol: 100 }, polydextroseInSolubleFiber: "unknown" } });
+  const other = ingredient({ carbs: 10, protein: 0, fatTotal: 0, fiber: 0, customNutrients: {}, energyComposition: { status: "absent" } });
+  const items = [{ ingredient: source, quantity: 24, isAddedSugar: false }, { ingredient: other, quantity: 76, isAddedSugar: false }];
+  const result = calculateRecipe(items, 100, [{ name: "Cafeína", amount: 50, unit: "mg" }]);
+  assert.equal(result.per100g.energy, 32);
+  assert.equal(result.per100g.customNutrients.Eritritol.value, 24);
+  assert.equal(result.per100g.customNutrients["Polióis totais"], undefined);
+  assert.deepEqual(getEnergyCalculationIssues(items), []);
+  assert.deepEqual(getReviewedEnergyIssues(items), []);
+});
+
+test("bloqueia quando polióis e tagatose juntos excedem os carboidratos", () => {
+  const source = ingredient({ carbs: 10, fiber: 0, customNutrients: { Eritritol: { value: 6, unit: "g" }, Tagatose: { value: 5, unit: "g" } } });
+  const issues = getEnergyCalculationIssues([{ ingredient: source, quantity: 100, isAddedSugar: false }]);
+  assert.ok(issues.some((issue) => issue.includes("soma de polióis e tagatose")));
 });
 
 test("fatores específicos entram no cálculo energético", () => {
@@ -172,4 +228,37 @@ test("energia usa os nutrientes declarados em cada base", () => {
 test("somente fibra solúvel identificada contribui com fator 2, sem duplicar polidextrose", () => {
   const result = calculateRecipe([{ ingredient: ingredient({ carbs: 0, protein: 0, fatTotal: 0, fiber: 5, sugarTotal: 0, customNutrients: { "Fibra alimentar solúvel": { value: 4, unit: "g" }, Polidextrose: { value: 1, unit: "g" } } }), quantity: 100, isAddedSugar: false }], 100);
   assert.equal(result.per100g.energy, 7);
+});
+
+test("receita revisada calcula a energia com os macronutrientes declarados em cada base", () => {
+  const source = ingredient({ carbs: 11.4, protein: 4.28, fatTotal: 18.2, fiber: 0, energyComposition: { status: "absent" } });
+  const result = calculateRecipe([{ ingredient: source, quantity: 100, isAddedSugar: false }], 60);
+  assert.equal(result.energyReviewed, true);
+  assert.equal(result.per100g.carbs, 11.4);
+  assert.ok(Math.abs(result.per100g.energy - 223.2) < 1e-9);
+  assert.ok(Math.abs(result.perPortion.energy - 136.6) < 1e-9);
+});
+
+test("arredondar os carboidratos não acrescenta energia ao eritritol puro", () => {
+  const source = ingredient({ carbs: 100, protein: 0, fatTotal: 0, fiber: 0, sugarTotal: 0, energyComposition: {
+    status: "present", complete: true, components: { eritritol: 100 }, polydextroseInSolubleFiber: "unknown",
+  } });
+  const result = calculateRecipe([{ ingredient: source, quantity: 100, isAddedSugar: false }], 10.8);
+  assert.equal(result.energyReviewed, true);
+  assert.equal(result.perPortion.energy, 0);
+});
+
+test("arredonda os macronutrientes depois de aplicar o rendimento do preparo", () => {
+  const powder = ingredient({ carbs: 14.2, protein: 0, fatTotal: 0, fiber: 0, energyComposition: {
+    status: "present", complete: true, components: { maltitol: 3 }, polydextroseInSolubleFiber: "unknown",
+  } });
+  const water = ingredient({ carbs: 0, protein: 0, fatTotal: 0, fiber: 0, sugarTotal: 0, energyComposition: { status: "absent" } });
+  const result = calculatePreparedProduct({
+    powderIngredients: [{ ingredient: powder, quantity: 100, isAddedSugar: false }],
+    preparationIngredients: [{ ingredient: water, quantity: 30, isAddedSugar: false }],
+    powderPortionSize: 50, powderBatchWeight: 100, readyPortionSize: 62.5, finalYield: 125, preparationInstructions: "",
+  });
+  assert.equal(result.per100g.carbs, 11.36);
+  assert.ok(Math.abs(result.per100g.energy - 39.44) < 1e-9);
+  assert.ok(Math.abs(result.perPortion.energy - 25.55) < 1e-9);
 });

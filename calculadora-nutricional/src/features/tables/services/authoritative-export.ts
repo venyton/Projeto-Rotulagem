@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { IngredientDto } from "@/features/ingredients/domain/ingredient-dto";
+import { energyCompositionSchema, type EnergyComposition } from "@/features/tables/domain/energy-composition";
 
 import { prisma } from "@/lib/prisma";
 import { MICRO_KEYS } from "@/features/tables/domain/micronutrients";
@@ -9,6 +10,8 @@ import {
   calculatePreparedProduct,
   calculateRecipe,
   getEnergyCalculationIssues,
+  getReviewedEnergyIssues,
+  isEnergyConstituent,
   type EnergyConstituentInput,
   type SelectedIngredient,
 } from "@/features/tables/domain/nutrients";
@@ -56,7 +59,7 @@ function readCustomNutrients(value: unknown) {
   );
 }
 
-function toSnapshotIngredient(source: UnknownRecord, fallbackId: string): IngredientDto {
+export function toSnapshotIngredient(source: UnknownRecord, fallbackId: string): IngredientDto {
   const number = (key: string) => {
     const value = source[key];
     return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
@@ -76,6 +79,7 @@ function toSnapshotIngredient(source: UnknownRecord, fallbackId: string): Ingred
     sugarTotal: number("sugarTotal"),
     sugarAdded: number("sugarAdded"),
     customNutrients: readCustomNutrients(source.customNutrients),
+    energyComposition: source.energyComposition,
     ...Object.fromEntries(MICRO_KEYS.map((key) => [key, number(key)])),
     searchName: "",
   } as unknown) as IngredientDto;
@@ -95,7 +99,7 @@ function readExtraConstituents(value: unknown): EnergyConstituentInput[] {
   });
 }
 
-type PreparationReference = { id: string; quantity: number; quantityExact?: string; isAddedSugar: boolean };
+type PreparationReference = { id: string; quantity: number; quantityExact?: string; isAddedSugar: boolean; energyComposition?: EnergyComposition; snapshot?: IngredientDto };
 
 function readPreparationReferences(value: unknown): PreparationReference[] | null {
   if (!Array.isArray(value)) return [];
@@ -107,7 +111,11 @@ function readPreparationReferences(value: unknown): PreparationReference[] | nul
     if (quantity <= 0) return null;
     if (raw.quantityExact !== undefined && (typeof raw.quantityExact !== "string" || !isValidExactQuantity(raw.quantityExact, quantity))) return null;
     const quantityExact = typeof raw.quantityExact === "string" ? raw.quantityExact : decimalText(quantity);
-    references.push({ id: raw.ingredient.id, quantity, quantityExact, isAddedSugar: raw.isAddedSugar === true });
+    const review = energyCompositionSchema.safeParse(raw.ingredient.energyComposition);
+    const id = raw.ingredient.id;
+    // These references are assigned by saveTable after resolving the ingredient in the workspace.
+    const snapshot = id.startsWith("prep-snapshot-") ? toSnapshotIngredient(raw.ingredient, id) : undefined;
+    references.push({ id, quantity, quantityExact, isAddedSugar: raw.isAddedSugar === true, energyComposition: review.success ? review.data : undefined, snapshot });
   }
   return references;
 }
@@ -121,7 +129,7 @@ async function resolvePreparationIngredients(
   const snapshotMap = new Map(
     tableItems.map((item) => [`snapshot-${String(item.id)}`, toSnapshotIngredient(item, `snapshot-${String(item.id)}`)]),
   );
-  const persistedIds = [...new Set(references.map((item) => item.id).filter((id) => !id.startsWith("snapshot-")))];
+  const persistedIds = [...new Set(references.filter((item) => !item.snapshot && !item.id.startsWith("snapshot-")).map((item) => item.id))];
   const [standard, custom] = await Promise.all([
     prisma.ingredient.findMany({ where: { id: { in: persistedIds } } }),
     prisma.customIngredient.findMany({ where: { id: { in: persistedIds }, organizationId } }),
@@ -132,8 +140,8 @@ async function resolvePreparationIngredients(
   for (const [id, ingredient] of snapshotMap) trusted.set(id, ingredient);
 
   const resolved = references.flatMap((reference) => {
-    const ingredient = trusted.get(reference.id);
-    return ingredient ? [{ ingredient, quantity: reference.quantity, quantityExact: reference.quantityExact, isAddedSugar: reference.isAddedSugar }] : [];
+    const ingredient = reference.snapshot ?? trusted.get(reference.id);
+    return ingredient ? [{ ingredient, energyCompositionOverride: reference.energyComposition, quantity: reference.quantity, quantityExact: reference.quantityExact, isAddedSugar: reference.isAddedSugar }] : [];
   });
   return resolved.length === references.length ? resolved : null;
 }
@@ -162,7 +170,8 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
     quantityExact: item.quantityExact ?? decimalText(item.quantity),
     isAddedSugar: item.isAddedSugar,
   }));
-  const references = readPreparationReferences(uiState.preparationIngredients);
+  const usePreparation = uiState.enablePreparationSimulator === true;
+  const references = readPreparationReferences(usePreparation ? uiState.preparationIngredients : []);
   if (!references) return { ok: false, error: "Dados de preparo persistidos são inválidos." } as const;
   const preparationIngredients = await resolvePreparationIngredients(
     references,
@@ -176,11 +185,18 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
   const readyPortionSize = readPositiveNumber(uiState.preparationReadyPortionSize);
   const finalYield = readPositiveNumber(uiState.preparationFinalYield);
   const powderPortionSize = readPositiveNumber(uiState.preparationPowderPortionSize) || table.portion;
-  const usePreparation = uiState.enablePreparationSimulator === true && preparationIngredients.length > 0 && powderBatchWeight > 0 && readyPortionSize > 0 && finalYield > 0;
+  if (usePreparation && !(powderBatchWeight > 0 && readyPortionSize > 0 && finalYield > 0)) {
+    return { ok: false, error: "Informe a quantidade de pó, a porção pronta e o rendimento final antes de exportar." } as const;
+  }
   const category = isRegulatoryCategory(uiState.regulatoryCategory) ? uiState.regulatoryCategory : uiState.isSupplement === true ? "supplement" : "general-food";
   const calculationIngredients = usePreparation ? [...ingredients, ...preparationIngredients] : ingredients;
   const historical = reconcileHistoricalConstituents(extraConstituents.map((item) => ({ ...item, unit: item.unit ?? "g" })), calculationIngredients.map(({ ingredient }) => ingredient.customNutrients), uiState.enablePreparationSimulator === true);
-  const energyIssues = [...getEnergyCalculationIssues(calculationIngredients, category), ...historical.issues];
+  const energyIssues = [
+    ...getEnergyCalculationIssues(calculationIngredients, category),
+    ...getReviewedEnergyIssues(calculationIngredients),
+    ...historical.issues,
+    ...(historical.accepted.some(({ name }) => isEnergyConstituent(name)) ? ["Revise os componentes energéticos antigos antes de exportar."] : []),
+  ];
   if (energyIssues.length) return { ok: false, error: `Não foi possível determinar o valor energético: ${energyIssues.join(" ")}` } as const;
   const calculated = usePreparation
     ? calculatePreparedProduct({

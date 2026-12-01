@@ -6,6 +6,7 @@ import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { IngredientSelector } from "@/features/ingredients/components/IngredientSelector";
 import { IngredientQuantityInput } from "@/features/tables/components/IngredientQuantityInput";
+import { EnergyCompositionReview } from "@/features/tables/components/EnergyCompositionReview";
 import { decimalText } from "@/features/tables/domain/decimal-display";
 import { OpenFoodFactsImporter } from "@/features/open-food-facts/components/OpenFoodFactsImporter";
 import {
@@ -14,6 +15,8 @@ import {
     calculateRecipe,
     calculatePreparedProduct,
     getEnergyCalculationIssues,
+    getReviewedEnergyIssues,
+    isEnergyConstituent,
     CalculatedNutrients,
     applyManualMicronutrientOverrides,
     isLikelyAddedSugarIngredient,
@@ -430,6 +433,8 @@ export function TableGenerator({
     const [exitDialogOpen, setExitDialogOpen] = useState(false);
     const [pendingExitUrl, setPendingExitUrl] = useState<string | null>(null);
     const suppressBeforeUnloadRef = React.useRef(false);
+    const saveInFlightRef = React.useRef(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
     const [measureSuggestionsExpanded, setMeasureSuggestionsExpanded] = useState(true);
 
     // New state for selectors
@@ -584,8 +589,12 @@ export function TableGenerator({
     ), [extraConstituents, enablePreparationSimulator, ingredients, preparationIngredients]);
     const energyIssues = React.useMemo(() => [
         ...getEnergyCalculationIssues(enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients, regulatoryCategory),
+        ...getReviewedEnergyIssues(enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients),
         ...historicalConstituents.issues,
-    ], [enablePreparationSimulator, ingredients, preparationIngredients, regulatoryCategory, historicalConstituents]);
+        ...(historicalConstituents.accepted.some(({ name }) => isEnergyConstituent(name)) ? ["Revise os componentes energéticos antigos. Registre os valores na composição dos ingredientes e limpe os valores antigos."] : []),
+        ...(enablePreparationSimulator && !(preparationPowderBatch > 0 && preparationReadyPortion > 0 && preparationYield > 0)
+            ? ["Informe a quantidade de pó, a porção pronta e o rendimento final antes de exportar."] : []),
+    ], [enablePreparationSimulator, ingredients, preparationIngredients, regulatoryCategory, historicalConstituents, preparationPowderBatch, preparationReadyPortion, preparationYield]);
 
     const fopStatus = fopReference ? checkFOP(fopReference, fopFoodType) : null;
     const hasFopSeal = !!(fopStatus && (fopStatus.highSugar || fopStatus.highFat || fopStatus.highSodium));
@@ -742,7 +751,6 @@ export function TableGenerator({
         if (product) {
             setUseIndividualPackagePortion(false);
             setUseUnitFractionMeasure(false);
-            setTitle(product.name);
             setPortionSize(product.portion);
             const parsedMeasure = parseHouseholdMeasureValue(product.measure);
             setHouseholdMeasureCode(parsedMeasure.code);
@@ -1083,7 +1091,6 @@ export function TableGenerator({
             if (typeof persisted.preparationPowderBatchWeight === "string") setPreparationPowderBatchWeight(persisted.preparationPowderBatchWeight);
             if (typeof persisted.preparationPowderPortionSize === "string") setPreparationPowderPortionSize(persisted.preparationPowderPortionSize);
             if (typeof persisted.preparationFinalYield === "string") setPreparationFinalYield(persisted.preparationFinalYield);
-            if (Array.isArray(persisted.preparationIngredients)) setPreparationIngredients(persisted.preparationIngredients);
             if (typeof persisted.isSupplement === "boolean") {
                 setIsSupplement(persisted.isSupplement);
                 if (persisted.isSupplement) {
@@ -1231,12 +1238,30 @@ export function TableGenerator({
         return () => window.removeEventListener("click", handleDocumentClick, true);
     }, [hasUnsavedChanges, saving]);
 
-    const handleSave = async ({ showSuccess = true }: { showSuccess?: boolean } = {}): Promise<string | null> => {
+    const handleSave = async ({ showSuccess = true, beforeExit = false }: { showSuccess?: boolean; beforeExit?: boolean } = {}): Promise<string | null> => {
+        if (saveInFlightRef.current) return null;
+        saveInFlightRef.current = true;
         const snapshotAtSave = currentTableSnapshot;
+        setSaveError(null);
         setSaving(true);
+        const reportSaveError = (message: string) => {
+            setSaveError(message);
+            if (!beforeExit) toast.error(message);
+        };
         try {
+            if (!title.trim()) {
+                reportSaveError("Informe a denominação de venda para salvar a tabela.");
+                return null;
+            }
+            for (const [section, selections] of [["receita", ingredients], ["preparo", preparationIngredients]] as const) {
+                const missingQuantity = selections.findIndex(item => !(item.quantity > 0));
+                if (missingQuantity >= 0) {
+                    reportSaveError(`Informe a quantidade do ingrediente da linha ${missingQuantity + 1} da seção de ${section} ou remova-o.`);
+                    return null;
+                }
+            }
             if (Object.values(manualMicronutrients).some((value) => parseManualMicronutrientValue(value) === null)) {
-                toast.error("Informe valores manuais válidos, iguais ou maiores que zero.");
+                reportSaveError("Informe valores manuais válidos, iguais ou maiores que zero.");
                 return null;
             }
             const normalizedManualMicronutrients = normalizeManualMicronutrients(manualMicronutrients);
@@ -1297,12 +1322,27 @@ export function TableGenerator({
                     aminoAcidNotApplicable,
                 },
             });
-            if (response?.error) {
-                toast.error(response.error);
+            if (!("success" in response)) {
+                reportSaveError(response.error);
                 return null;
             }
 
-            const savedId = response?.id;
+            const savedId = response.id;
+            const applySavedIds = (input: SelectedIngredient[], ids: string[] | undefined, update: React.Dispatch<React.SetStateAction<SelectedIngredient[]>>) => {
+                const replacements = new Map<SelectedIngredient, SelectedIngredient>();
+                const saved = input.map((item, index) => {
+                    const id = ids?.[index];
+                    if (!id || id === item.ingredient.id) return item;
+                    const replacement = { ...item, ingredient: { ...item.ingredient, id } };
+                    replacements.set(item, replacement);
+                    return replacement;
+                });
+                if (replacements.size) update(current => current.map(item => replacements.get(item) ?? item));
+                return saved;
+            };
+            const changedDuringSave = snapshotAtSave !== currentTableSnapshotRef.current;
+            const savedIngredients = applySavedIds(ingredients, response.ingredientIds, setIngredients);
+            const savedPreparation = applySavedIds(preparationIngredients, response.preparationIngredientIds, setPreparationIngredients);
             if (savedId) {
                 const wasNewTable = !tableId;
                 setTableId(savedId);
@@ -1311,63 +1351,24 @@ export function TableGenerator({
                 }
             }
 
-            const storageKey = savedId ? `table-generator-ui:${savedId}` : tableUiStorageKey;
-            if (storageKey) {
-                const persisted: TableUiState = {
-                    productDescription,
-                    selectedGroup,
-                    selectedProduct,
-                    packageContent,
-                    servingsDeclarationMode,
-                    servingsPerPackageManual,
-                    useIndividualPackagePortion,
-                    useUnitFractionMeasure,
-                    unitWeightForFraction,
-                    regulatoryScenario,
-                    regulatoryCategory,
-                    isSupplement,
-                    extraConstituents,
-                    enablePreparationSimulator,
-                    preparationSectionOpen,
-                    preparationInstructions,
-                    preparationReadyPortionSize,
-                    preparationPowderBatchWeight,
-                    preparationPowderPortionSize,
-                    preparationFinalYield,
-                    preparationIngredients,
-                    lupaStyle: savedUiState.lupaStyle,
-                    selectedNutrients,
-                    manualMicronutrients: normalizedManualMicronutrients,
-                    selectedTableTypes,
-                    selectedImageFormats,
-                    includeFopSealOnImageExport,
-                    enableFopLupa,
-                    previewTableType,
-                    enableStrictCompliance,
-                    complianceProfile,
-                    fopFoodType,
-                    fopReferenceMode,
-                    preparedSugarAdded,
-                    preparedFatSat,
-                    preparedSodium,
-                    iodizedSaltStatement,
-                    flourStatement,
-                    aminoAcidProfile,
-                    aminoAcidProteinOverride,
-                    aminoAcidSectionOpen,
-                    aminoAcidNotApplicable,
-                };
-                window.localStorage.setItem(storageKey, JSON.stringify(persisted));
+            lastSavedSnapshotRef.current = JSON.stringify({
+                ...JSON.parse(snapshotAtSave),
+                ingredients: savedIngredients,
+                preparationIngredients: savedPreparation,
+            });
+            setHasUnsavedChanges(changedDuringSave);
+            if (beforeExit && changedDuringSave) {
+                reportSaveError("A tabela foi salva. Salve as alterações mais recentes antes de sair.");
+                return null;
             }
-            lastSavedSnapshotRef.current = snapshotAtSave;
-            setHasUnsavedChanges(snapshotAtSave !== currentTableSnapshotRef.current);
             if (showSuccess) toast.success("Tabela salva com sucesso!");
             return savedId ?? null;
         } catch (error) {
             console.error(error);
-            toast.error("Erro ao salvar tabela.");
+            reportSaveError("Erro ao salvar a tabela. Tente novamente.");
             return null;
         } finally {
+            saveInFlightRef.current = false;
             setSaving(false);
         }
     };
@@ -1380,7 +1381,7 @@ export function TableGenerator({
     };
 
     const handleSaveAndExit = async () => {
-        const savedId = await handleSave({ showSuccess: false });
+        const savedId = await handleSave({ showSuccess: false, beforeExit: true });
         if (!savedId || !pendingExitUrl) return;
         window.location.assign(pendingExitUrl);
     };
@@ -1823,7 +1824,7 @@ export function TableGenerator({
                             <CollapsibleContent className="pt-3">
                                 <div className={`${PANEL_CLASS} grid grid-cols-1 gap-4 p-4`}>
                                     <div className="space-y-2"><Label className="inline-flex items-center gap-1.5">Grupo de alimentos<HelpTip>Use quando quiser partir de uma categoria oficial. Isso ajuda a preencher produto, porção e medida com mais consistência.</HelpTip></Label><Select value={selectedGroup} onValueChange={handleGroupChange}><SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed"><SelectValue placeholder="Selecione um grupo" /></SelectTrigger><SelectContent position="popper" className="min-w-[var(--radix-select-trigger-width)] w-max max-w-[min(92vw,72rem)] p-1.5 [&_[data-slot=select-item]]:px-3 [&_[data-slot=select-item]]:py-3 [&_[data-slot=select-item]]:pr-10"><SelectGroup>{FOOD_GROUPS.map((g, i) => <SelectItem key={i} value={g.group} className="max-w-full">{g.group}</SelectItem>)}</SelectGroup></SelectContent></Select></div>
-                                    <div className="space-y-2"><Label className="inline-flex items-center gap-1.5">Produto sugerido<HelpTip>Preenche nome, porção e medida caseira. Você ainda pode editar tudo depois.</HelpTip></Label><Select value={selectedProduct} onValueChange={handleProductChange} disabled={!selectedGroup}><SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed"><SelectValue placeholder="Selecione um produto" /></SelectTrigger><SelectContent position="popper" className="min-w-[var(--radix-select-trigger-width)] w-max max-w-[min(92vw,72rem)] p-1.5 [&_[data-slot=select-item]]:px-3 [&_[data-slot=select-item]]:py-3 [&_[data-slot=select-item]]:pr-10"><SelectGroup>{FOOD_GROUPS.find(g => g.group === selectedGroup)?.products.map((p, i) => <SelectItem key={i} value={p.name} className="max-w-full">{p.name}</SelectItem>)}</SelectGroup></SelectContent></Select></div>
+                                    <div className="space-y-2"><Label className="inline-flex items-center gap-1.5">Produto sugerido<HelpTip>Preenche porção e medida caseira.</HelpTip></Label><Select value={selectedProduct} onValueChange={handleProductChange} disabled={!selectedGroup}><SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed"><SelectValue placeholder="Selecione um produto" /></SelectTrigger><SelectContent position="popper" className="min-w-[var(--radix-select-trigger-width)] w-max max-w-[min(92vw,72rem)] p-1.5 [&_[data-slot=select-item]]:px-3 [&_[data-slot=select-item]]:py-3 [&_[data-slot=select-item]]:pr-10"><SelectGroup>{FOOD_GROUPS.find(g => g.group === selectedGroup)?.products.map((p, i) => <SelectItem key={i} value={p.name} className="max-w-full">{p.name}</SelectItem>)}</SelectGroup></SelectContent></Select></div>
                                 </div>
                             </CollapsibleContent>
                         </Collapsible>
@@ -2285,6 +2286,7 @@ export function TableGenerator({
                                         >
                                             <div className="flex-1 space-y-1">
                                                 <div className="break-words text-sm font-medium [overflow-wrap:anywhere]">{item.ingredient.name}</div>
+                                                <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} onChange={value => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <div className="w-48 max-w-full shrink-0">
                                                         <IngredientQuantityInput
@@ -2462,6 +2464,7 @@ export function TableGenerator({
                                                 >
                                                     <div className="flex-1 space-y-1">
                                                         <div className="font-medium text-sm">{item.ingredient.name}</div>
+                                                        <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} onChange={value => setPreparationIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
                                                         <div className="flex items-center gap-2">
                                                             <div className="w-48 max-w-full">
                                                                 <IngredientQuantityInput
@@ -2974,7 +2977,7 @@ export function TableGenerator({
                         </div>
                     </CardHeader>
                     <CardContent className="flex min-w-0 flex-col items-center gap-8 overflow-visible bg-muted/35 px-4 py-8">
-                        {energyIssues.length > 0 && <Alert variant="destructive"><AlertTitle>Valor energético precisa de revisão</AlertTitle><AlertDescription><p>A prévia é provisória e a exportação está bloqueada.</p>{energyIssues.map((issue) => <p key={issue}>{issue}</p>)}</AlertDescription></Alert>}
+                        {energyIssues.length > 0 && <Alert variant="destructive"><AlertTitle>Valor energético precisa de revisão</AlertTitle><AlertDescription><p>Você pode salvar a tabela e revisar depois. A exportação fica disponível após a revisão.</p>{energyIssues.map((issue) => <p key={issue}>{issue}</p>)}</AlertDescription></Alert>}
                         {result ? (
                             <>
                                 <div
@@ -3345,6 +3348,7 @@ export function TableGenerator({
             <AlertDialog open={exitDialogOpen} onOpenChange={(open) => {
                 setExitDialogOpen(open);
                 if (!open) {
+                    setSaveError(null);
                     suppressBeforeUnloadRef.current = false;
                     setPendingExitUrl(null);
                 }
@@ -3356,6 +3360,7 @@ export function TableGenerator({
                             Você tem alterações na tabela que ainda não foram salvas. Salve agora para manter seu trabalho ou saia sem salvar.
                         </AlertDialogDescription>
                     </AlertDialogHeader>
+                    {saveError && <Alert variant="destructive" role="alert"><AlertDescription>{saveError}</AlertDescription></Alert>}
                     <AlertDialogFooter>
                         <AlertDialogCancel disabled={saving}>Continuar editando</AlertDialogCancel>
                         <Button type="button" variant="outline" onClick={() => void handleSaveAndExit()} disabled={saving}>

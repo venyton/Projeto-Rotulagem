@@ -4,20 +4,20 @@ import { useActionState } from "react";
 import { createCustomIngredient, updateCustomIngredient } from "@/features/ingredients/actions/custom-ingredient-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Plus, X } from "lucide-react";
 import { normalizeMicrogramSymbol } from "@/features/tables/domain/units";
+import { sortAnnexXiRows } from "@/features/tables/domain/annex-xi-order";
+import { ENERGY_COMPONENT_LABELS, ENERGY_COMPONENT_NAMES, energyCompositionSchema, type EnergyComposition } from "@/features/tables/domain/energy-composition";
 
 
 const initialState: { error?: string; success?: boolean } = {};
@@ -25,13 +25,14 @@ const DECIMAL_INPUT_STEP = "any";
 const nutrientInputClass = "h-9 text-sm";
 const nutrientLabelClass = "flex min-h-8 items-end text-xs leading-tight text-muted-foreground";
 const nutrientGridClass = "grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-4";
-type MicroViewMode = "grouped" | "az";
+
 type NutrientField = { name: string; label: string; unit: string; required?: boolean };
 type CustomNutrientsInput = Record<string, { value: number; unit: string }>;
 type IngredientFormData = Record<string, unknown> & {
     id?: string;
     name?: string;
     customNutrients?: unknown;
+    energyComposition?: unknown;
     ingredientsText?: string | null;
     allergensText?: string | null;
     containsGluten?: boolean | null;
@@ -48,17 +49,12 @@ function readInitialCustomNutrients(value: unknown): CustomNutrientsInput {
     }));
 }
 
-const MAIN_NUTRIENTS: NutrientField[] = [
+const MACRONUTRIENTS: NutrientField[] = [
     { name: "energy", label: "Valor energético", unit: "kcal", required: true },
     { name: "carbs", label: "Carboidratos", unit: "g", required: true },
     { name: "sugarTotal", label: "Açúcares totais", unit: "g" },
     { name: "sugarAdded", label: "Açúcares adicionados", unit: "g" },
     { name: "protein", label: "Proteínas", unit: "g", required: true },
-    { name: "fiber", label: "Fibras alimentares", unit: "g", required: true },
-    { name: "sodium", label: "Sódio", unit: "mg", required: true },
-];
-
-const FAT_NUTRIENTS: NutrientField[] = [
     { name: "fatTotal", label: "Gorduras totais", unit: "g", required: true },
     { name: "fatSat", label: "Gorduras saturadas", unit: "g", required: true },
     { name: "fatTrans", label: "Gorduras trans", unit: "g", required: true },
@@ -115,9 +111,13 @@ const MICRONUTRIENT_GROUPS = [
     },
 ];
 
-const MICRONUTRIENTS_A_TO_Z = MICRONUTRIENT_GROUPS.flatMap((group) => group.items).sort((a, b) =>
-    a.label.localeCompare(b.label, "pt-BR")
+const inAnnexXiOrder = (fields: NutrientField[]) => sortAnnexXiRows(
+    fields.map(field => ({ ...field, orderKey: field.name })),
 );
+const FIBER: NutrientField = { name: "fiber", label: "Fibras alimentares", unit: "g", required: true };
+const SODIUM: NutrientField = { name: "sodium", label: "Sódio", unit: "mg", required: true };
+const OPTIONAL_FATS = inAnnexXiOrder(MICRONUTRIENT_GROUPS[0].items);
+const VITAMINS_AND_MINERALS = inAnnexXiOrder(MICRONUTRIENT_GROUPS.slice(1).flatMap(group => group.items));
 
 function parseDecimalInput(value: string) {
     const parsed = Number(value.trim().replace(",", "."));
@@ -133,11 +133,12 @@ export type IngredientFormProps = {
 
 export function AddIngredientForm({ initialData, trigger, open: controlledOpen, onOpenChange }: IngredientFormProps) {
     const updateAction = initialData?.id ? updateCustomIngredient.bind(null, initialData.id) : createCustomIngredient;
-    const [state, formAction, pending] = useActionState(updateAction, initialState);
     const [internalOpen, setInternalOpen] = useState(false);
-    const [showMicros, setShowMicros] = useState(false);
-    const [microViewMode, setMicroViewMode] = useState<MicroViewMode>("grouped");
     const [activeTab, setActiveTab] = useState<"nutrients" | "info">("nutrients");
+    const [energyComposition, setEnergyComposition] = useState<EnergyComposition>(() => {
+        const parsed = energyCompositionSchema.safeParse(initialData?.energyComposition);
+        return parsed.success ? parsed.data : { status: "unknown" };
+    });
 
     // Dynamic custom nutrients
     const [customNutrients, setCustomNutrients] = useState<Record<string, { value: number; unit: string }>>(
@@ -146,6 +147,19 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
     const [newCustomName, setNewCustomName] = useState("");
     const [newCustomValue, setNewCustomValue] = useState("");
     const [newCustomUnit, setNewCustomUnit] = useState("g");
+
+    const [state, formAction, pending] = useActionState(async (previous: typeof initialState, data: FormData) => {
+        const result = await updateAction(previous, data);
+        if (result.success && !initialData?.id) {
+            setEnergyComposition({ status: "unknown" });
+            setCustomNutrients({});
+            setNewCustomName("");
+            setNewCustomValue("");
+            setNewCustomUnit("g");
+            setActiveTab("nutrients");
+        }
+        return result;
+    }, initialState);
 
     const isControlled = controlledOpen !== undefined;
     const open = isControlled ? controlledOpen : internalOpen;
@@ -172,7 +186,7 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
 
     const renderNutrientField = (nutrient: NutrientField) => (
         <Field key={nutrient.name} className="gap-1.5">
-            <FieldLabel htmlFor={`nutrient-${nutrient.name}`} className={nutrientLabelClass}>{nutrient.label}</FieldLabel>
+            <FieldLabel htmlFor={`nutrient-${nutrient.name}`} className={nutrientLabelClass}>{nutrient.label} ({nutrient.unit})</FieldLabel>
             <Input
                 id={`nutrient-${nutrient.name}`}
                 className={nutrientInputClass}
@@ -190,8 +204,7 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
     );
 
     useEffect(() => {
-        if (state?.error) toast.error(state.error);
-        if (state?.success) {
+            if (state?.success) {
             toast.success(initialData ? "Ingrediente atualizado!" : "Ingrediente criado com sucesso!");
             setOpen(false);
         }
@@ -210,6 +223,7 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
                 </DialogHeader>
                 <form action={formAction} className="mt-4 flex min-h-0 flex-1 flex-col">
                     <input type="hidden" name="customNutrients" value={JSON.stringify(customNutrients)} />
+                    <input type="hidden" name="energyComposition" value={JSON.stringify(energyComposition)} />
                     
                     <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-4">
                         <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "nutrients" | "info")} className="w-full">
@@ -224,75 +238,110 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
                                     <Input id="ingredient-name" name="name" defaultValue={initialData?.name} required placeholder="Ex: Farinha de trigo" />
                                 </Field>
 
-                                <h3 className="mt-4 border-b border-border/70 pb-2 text-sm font-semibold text-foreground">Macronutrientes (por 100g)</h3>
-                                <Alert><AlertDescription>Açúcares totais e adicionados podem ficar vazios se não declarados.</AlertDescription></Alert>
-                                <div className={nutrientGridClass}>
-                                    {MAIN_NUTRIENTS.map(renderNutrientField)}
-                                </div>
+                                <h3 className="mt-4 text-sm font-semibold">Nutrientes por 100 g</h3>
+                                <FieldGroup className={nutrientGridClass}>
+                                    {MACRONUTRIENTS.map(renderNutrientField)}
+                                </FieldGroup>
+                                <details className="rounded-md border p-3">
+                                    <summary className="cursor-pointer text-sm font-medium">Outras gorduras e colesterol</summary>
+                                    <FieldGroup className={`${nutrientGridClass} mt-3`}>{OPTIONAL_FATS.map(renderNutrientField)}</FieldGroup>
+                                </details>
+                                <FieldGroup className={nutrientGridClass}>
+                                    {renderNutrientField(FIBER)}
+                                    <Field className="gap-1.5">
+                                        <FieldLabel htmlFor="ingredient-soluble-fiber" className={nutrientLabelClass}>Fibra alimentar solúvel (g)</FieldLabel>
+                                        <Input
+                                            id="ingredient-soluble-fiber"
+                                            className={nutrientInputClass}
+                                            type="number" min="0" max="100" step={DECIMAL_INPUT_STEP}
+                                            aria-describedby="ingredient-soluble-fiber-help"
+                                            value={energyComposition.solubleFiber ?? ""}
+                                            onChange={event => {
+                                                const value = event.target.value;
+                                                setEnergyComposition(current => ({ ...current, solubleFiber: value === "" ? undefined : Number(value) }));
+                                            }}
+                                        />
+                                        <FieldDescription id="ingredient-soluble-fiber-help">Deixe vazio se desconhecida. Informe 0 se a ausência estiver confirmada.</FieldDescription>
+                                    </Field>
+                                    {renderNutrientField(SODIUM)}
+                                </FieldGroup>
+                                <details className="rounded-md border p-3">
+                                    <summary className="cursor-pointer text-sm font-medium">Vitaminas e minerais</summary>
+                                    <FieldGroup className={`${nutrientGridClass} mt-3`}>{VITAMINS_AND_MINERALS.map(renderNutrientField)}</FieldGroup>
+                                </details>
 
-                                <h3 className="mt-4 border-b border-border/70 pb-2 text-sm font-semibold text-foreground">Gorduras (por 100g)</h3>
-                                <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3">
-                                    {FAT_NUTRIENTS.map(renderNutrientField)}
-                                </div>
+                                <FieldGroup>
+                                    <Field>
+                                        <FieldLabel htmlFor="energy-composition-status">Componentes com fator energético específico</FieldLabel>
+                                        <NativeSelect id="energy-composition-status" value={energyComposition.status} onChange={(event) => {
+                                            const status = event.target.value;
+                                            setEnergyComposition(current => {
+                                                const solubleFiber = current.solubleFiber;
+                                                if (status === "present") return { status, complete: false, components: {}, polydextroseInSolubleFiber: "unknown", solubleFiber };
+                                                return { status: status === "absent" ? "absent" : "unknown", solubleFiber };
+                                            });
+                                        }}>
+                                            <NativeSelectOption value="unknown">Não informado</NativeSelectOption>
+                                            <NativeSelectOption value="absent">Não contém</NativeSelectOption>
+                                            <NativeSelectOption value="present">Contém</NativeSelectOption>
+                                        </NativeSelect>
+                                        <p className="text-sm text-muted-foreground">Confira a ficha técnica para registrar a composição.</p>
+                                    </Field>
+                                    {energyComposition.status === "present" && <>
+                                        <p className="text-sm">Informe em gramas por 100 g de ingrediente; campos vazios permanecem desconhecidos.</p>
+                                        {ENERGY_COMPONENT_NAMES.map((name) => <Field key={name}>
+                                            <FieldLabel htmlFor={`energy-${name}`}>{ENERGY_COMPONENT_LABELS[name]}</FieldLabel>
+                                            <Input id={`energy-${name}`} type="number" min="0" max="100" step="any" value={energyComposition.components[name] ?? ""} onChange={(event) => {
+                                                const raw = event.target.value;
+                                                setEnergyComposition((current) => {
+                                                    if (current.status !== "present") return current;
+                                                    const components = { ...current.components };
+                                                    if (raw === "") delete components[name]; else components[name] = Number(raw);
+                                                    return { ...current, components };
+                                                });
+                                            }} />
+                                        </Field>)}
+                                        {energyComposition.components.polidextrose !== undefined && energyComposition.components.polidextrose > 0 && <Field>
+                                            <FieldLabel htmlFor="polydextrose-in-fiber">Polidextrose está incluída na fibra solúvel?</FieldLabel>
+                                            <NativeSelect id="polydextrose-in-fiber" value={energyComposition.polydextroseInSolubleFiber} onChange={(event) => setEnergyComposition(current => current.status === "present" ? { ...current, polydextroseInSolubleFiber: event.target.value === "included" ? "included" : event.target.value === "separate" ? "separate" : "unknown" } : current)}>
+                                                <NativeSelectOption value="unknown">Não informado</NativeSelectOption>
+                                                <NativeSelectOption value="included">Sim</NativeSelectOption>
+                                                <NativeSelectOption value="separate">Não</NativeSelectOption>
+                                            </NativeSelect>
+                                        </Field>}
+                                        <Field><label className="flex items-center gap-2"><input type="checkbox" checked={energyComposition.complete} onChange={(event) => setEnergyComposition(current => current.status === "present" ? { ...current, complete: event.target.checked } : current)} /> Confirmei todos os componentes e quantidades na ficha técnica</label></Field>
+                                    </>}
+                                </FieldGroup>
 
-                                <div className="pt-2">
-                                    <Button type="button" variant="outline" size="sm" onClick={() => setShowMicros(!showMicros)} className="w-full">
-                                        {showMicros ? "Ocultar Micronutrientes e Outros" : "Mostrar Micronutrientes e Outros"}
-                                    </Button>
-                                </div>
-
-                                {showMicros && (
-                                    <div className="elevation-sunken flex flex-col gap-4 rounded-lg bg-muted/35 p-4">
-                                        <ToggleGroup type="single" value={microViewMode} onValueChange={(value) => value && setMicroViewMode(value as MicroViewMode)} variant="outline" className="w-full">
-                                            <ToggleGroupItem value="grouped" className="flex-1">Por tipo</ToggleGroupItem>
-                                            <ToggleGroupItem value="az" className="flex-1">A a Z</ToggleGroupItem>
-                                        </ToggleGroup>
-                                        {microViewMode === "grouped" ? (
-                                            MICRONUTRIENT_GROUPS.map((group) => (
-                                                <section key={group.title} className="elevation-bordered space-y-3 rounded-lg bg-input-background p-3">
-                                                    <h4 className="border-b border-border/60 pb-2 text-xs font-semibold uppercase tracking-normal text-muted-foreground">{group.title}</h4>
-                                                    <div className={nutrientGridClass}>{group.items.map(renderNutrientField)}</div>
-                                                </section>
-                                            ))
-                                        ) : (
-                                            <section className="elevation-bordered space-y-3 rounded-lg bg-input-background p-3">
-                                                <h4 className="border-b border-border/60 pb-2 text-xs font-semibold uppercase tracking-normal text-muted-foreground">Micronutrientes A a Z</h4>
-                                                <div className={nutrientGridClass}>{MICRONUTRIENTS_A_TO_Z.map(renderNutrientField)}</div>
-                                            </section>
-                                        )}
-
-                                        <section className="elevation-bordered mt-4 space-y-3 rounded-lg bg-input-background p-3">
-                                            <h4 className="border-b border-border/60 pb-2 text-xs font-semibold uppercase tracking-normal text-muted-foreground">Outros (Linha Dinâmica)</h4>
-                                            <p className="text-xs text-muted-foreground">Adicione constituintes customizados (ex: Polióis, Cafeína, Creatina) que não estão na lista padrão.</p>
-                                            
-                                            <div className="space-y-2">
-                                                {Object.entries(customNutrients).map(([key, data]) => (
-                                                    <div key={key} className="flex items-center gap-2 bg-input-background p-2 rounded-md border">
-                                                        <span className="flex-1 text-sm font-medium">{key}</span>
-                                                        <span className="text-sm text-muted-foreground">{data.value} {normalizeMicrogramSymbol(data.unit)}</span>
-                                                        <Button type="button" variant="destructive" size="icon" className="h-6 w-6" onClick={() => removeCustomNutrient(key)}><X className="h-4 w-4" /></Button>
-                                                    </div>
-                                                ))}
-                                            </div>
-
-                                            <div className="flex items-end gap-2 mt-2">
-                                                <div className="flex-1 space-y-1">
-                                                    <Label className="text-xs">Nome</Label>
-                                                    <Input className="h-8 text-sm" value={newCustomName} onChange={e => setNewCustomName(e.target.value)} placeholder="Ex: Polióis" />
+                                <details className="rounded-md border p-3">
+                                    <summary className="cursor-pointer text-sm font-medium">Outros constituintes</summary>
+                                    <section className="mt-3 flex flex-col gap-3">
+                                        <div className="flex flex-col gap-2">
+                                            {Object.entries(customNutrients).map(([key, data]) => (
+                                                <div key={key} className="flex items-center gap-2 rounded-md border p-2">
+                                                    <span className="min-w-0 flex-1 break-words text-sm font-medium">{key}</span>
+                                                    <span className="shrink-0 text-sm text-muted-foreground">{data.value} {normalizeMicrogramSymbol(data.unit)}</span>
+                                                    <Button type="button" variant="destructive" size="icon-sm" aria-label={`Remover ${key}`} onClick={() => removeCustomNutrient(key)}><X data-icon="inline-start" /></Button>
                                                 </div>
-                                                <div className="w-20 space-y-1">
-                                                    <Label className="text-xs">Qtd</Label>
-                                                    <Input className="h-8 text-sm" type="number" step="any" value={newCustomValue} onChange={e => setNewCustomValue(e.target.value)} placeholder="0" />
-                                                </div>
-                                                <div className="w-16 space-y-1">
-                                                    <Label className="text-xs">Unid</Label>
-                                                    <Input className="h-8 text-sm" value={newCustomUnit} onChange={e => setNewCustomUnit(e.target.value)} placeholder="g" />
-                                                </div>
-                                                <Button type="button" onClick={addCustomNutrient} size="sm" className="h-8 px-2"><Plus className="h-4 w-4" /></Button>
-                                            </div>
-                                        </section>
-                                    </div>
-                                )}
+                                            ))}
+                                        </div>
+                                        <FieldGroup className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:items-end">
+                                            <Field className="col-span-2 sm:col-span-1">
+                                                <FieldLabel htmlFor="custom-nutrient-name">Nome</FieldLabel>
+                                                <Input id="custom-nutrient-name" value={newCustomName} onChange={e => setNewCustomName(e.target.value)} placeholder="Ex.: Cafeína" />
+                                            </Field>
+                                            <Field>
+                                                <FieldLabel htmlFor="custom-nutrient-value">Quantidade</FieldLabel>
+                                                <Input id="custom-nutrient-value" type="number" step="any" value={newCustomValue} onChange={e => setNewCustomValue(e.target.value)} />
+                                            </Field>
+                                            <Field>
+                                                <FieldLabel htmlFor="custom-nutrient-unit">Unidade</FieldLabel>
+                                                <Input id="custom-nutrient-unit" value={newCustomUnit} onChange={e => setNewCustomUnit(e.target.value)} />
+                                            </Field>
+                                            <Button type="button" variant="outline" onClick={addCustomNutrient}><Plus data-icon="inline-start" />Adicionar</Button>
+                                        </FieldGroup>
+                                    </section>
+                                </details>
                             </TabsContent>
 
                             <TabsContent value="info" forceMount className="flex flex-col gap-4 pt-4 data-[state=inactive]:hidden">
@@ -329,6 +378,9 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
                     </div>
 
                     <div className="flex flex-col gap-3 border-t border-border/70 bg-input-background px-6 py-4">
+                        {state.error && !pending && (
+                            <Alert variant="destructive"><AlertDescription>{state.error}</AlertDescription></Alert>
+                        )}
                         <Button type="submit" className="w-full" disabled={pending}>
                             {pending ? <Spinner data-icon="inline-start" /> : null}
                             {pending ? "Salvando..." : "Salvar ingrediente"}

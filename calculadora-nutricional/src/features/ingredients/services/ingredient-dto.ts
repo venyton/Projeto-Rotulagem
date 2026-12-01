@@ -65,6 +65,7 @@ export const ingredientDtoSelect = {
 
 export const customIngredientSearchDtoSelect = {
     ...nutritionalFields,
+    energyComposition: true,
 } satisfies Prisma.CustomIngredientSelect;
 
 export const customIngredientListDtoSelect = {

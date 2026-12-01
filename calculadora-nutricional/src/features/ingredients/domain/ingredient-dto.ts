@@ -23,6 +23,7 @@ export type IngredientDto = {
     omega3: number | null;
     cholesterol: number | null;
     customNutrients: unknown;
+    energyComposition?: unknown;
     vitaminA: number | null;
     vitaminD: number | null;
     vitaminE: number | null;
@@ -64,7 +65,7 @@ export type CustomIngredientListDto = IngredientDto & {
 const INGREDIENT_DTO_FIELDS = [
     "id", "name", "searchName", "energy", "carbs", "protein", "fatTotal", "fatSat", "fatTrans",
     "fiber", "sodium", "sugarTotal", "sugarAdded", "origin", "fatMono", "fatPoly", "omega6", "omega3",
-    "cholesterol", "customNutrients", "vitaminA", "vitaminD", "vitaminE", "vitaminK", "vitaminC",
+    "cholesterol", "customNutrients", "energyComposition", "vitaminA", "vitaminD", "vitaminE", "vitaminK", "vitaminC",
     "thiamin", "riboflavin", "niacin", "vitaminB6", "biotin", "folicAcid", "pantothenicAcid",
     "vitaminB12", "calcium", "chloride", "copper", "chromium", "iron", "fluoride", "phosphorus",
     "iodine", "magnesium", "manganese", "molybdenum", "potassium", "selenium", "zinc", "choline",
