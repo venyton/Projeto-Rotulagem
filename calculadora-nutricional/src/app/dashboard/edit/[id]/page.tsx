@@ -64,6 +64,7 @@ export default async function EditTablePage(props: { params: Promise<{ id: strin
                     sugarTotal: true,
                     sugarAdded: true,
                     customNutrients: true,
+                    energyComposition: true,
                     fatMono: true,
                     fatPoly: true,
                     omega6: true,
@@ -132,6 +133,7 @@ export default async function EditTablePage(props: { params: Promise<{ id: strin
             sugarTotal: item.sugarTotal,
             sugarAdded: item.sugarAdded,
             customNutrients: item.customNutrients,
+            energyComposition: item.energyComposition,
             ...readItemMicronutrients(item as unknown as Record<string, unknown>),
         } as unknown) as SelectedIngredient["ingredient"] & { sugarAdded?: number | null }
     }));

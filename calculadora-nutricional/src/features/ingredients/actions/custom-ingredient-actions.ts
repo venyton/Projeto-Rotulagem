@@ -17,6 +17,7 @@ import type { Prisma } from "@prisma/client";
 import { consumeRequestRateLimit, getRequestRateLimit } from "@/lib/security/request-rate-limit";
 import { isDatabaseId } from "@/lib/validation/identifiers";
 import { parseOptionalNutrientNumber } from "@/features/ingredients/domain/ingredient-nutrient-input";
+import { energyCompositionSchema } from "@/features/tables/domain/energy-composition";
 import {
     customIngredientSearchDtoSelect,
     ingredientDtoSelect,
@@ -36,6 +37,18 @@ async function requireCustomIngredientsModule() {
 
 function optionalNumber(formData: FormData, key: string) {
     return parseOptionalNutrientNumber(formData.get(key));
+}
+
+function readEnergyComposition(formData: FormData) {
+    const raw = formData.get("energyComposition");
+    if (raw === null) return { value: undefined };
+    if (typeof raw !== "string" || raw.length > 5000) return { error: true };
+    try {
+        const parsed = energyCompositionSchema.safeParse(JSON.parse(raw));
+        return parsed.success ? { value: parsed.data } : { error: true };
+    } catch {
+        return { error: true };
+    }
 }
 
 function readText(formData: FormData, key: string, maxLength: number) {
@@ -110,6 +123,11 @@ export async function createCustomIngredient(prevState: unknown, formData: FormD
     const customNutrientsResult = parseCustomNutrients(formData.get("customNutrients"));
     if (customNutrientsResult.error) return { error: "Nutrientes personalizados inválidos" };
     const customNutrients = customNutrientsResult.value;
+    const energyComposition = readEnergyComposition(formData);
+    if (energyComposition.error) return { error: "Composição energética inválida" };
+    if (energyComposition.value?.solubleFiber !== undefined && energyComposition.value.solubleFiber > nutrientPayload.fiber) {
+        return { error: "A fibra alimentar solúvel deve ser menor ou igual à fibra alimentar total." };
+    }
     if (!name) return { error: "Nome é obrigatório" };
 
     const requestLimit = await consumeRequestRateLimit(
@@ -129,7 +147,7 @@ export async function createCustomIngredient(prevState: unknown, formData: FormD
                 name: persistedName,
                 searchName: normalizeIngredientSearchText(persistedName),
                 ...nutrientPayload,
-                ingredientsText, allergensText, glutenText, containsGluten, customNutrients,
+                ingredientsText, allergensText, glutenText, containsGluten, customNutrients, energyComposition: energyComposition.value,
             }
         });
 
@@ -195,6 +213,11 @@ export async function updateCustomIngredient(id: string, prevState: unknown, for
     const customNutrientsResult = parseCustomNutrients(formData.get("customNutrients"));
     if (customNutrientsResult.error) return { error: "Nutrientes personalizados inválidos" };
     const customNutrients = customNutrientsResult.value;
+    const energyComposition = readEnergyComposition(formData);
+    if (energyComposition.error) return { error: "Composição energética inválida" };
+    if (energyComposition.value?.solubleFiber !== undefined && energyComposition.value.solubleFiber > nutrientPayload.fiber) {
+        return { error: "A fibra alimentar solúvel deve ser menor ou igual à fibra alimentar total." };
+    }
     if (!name) return { error: "Nome é obrigatório" };
 
     const requestLimit = await consumeRequestRateLimit(
@@ -213,7 +236,7 @@ export async function updateCustomIngredient(id: string, prevState: unknown, for
             data: {
                 name, searchName: normalizeIngredientSearchText(name),
                 ...nutrientPayload,
-                ingredientsText, allergensText, glutenText, containsGluten, customNutrients,
+                ingredientsText, allergensText, glutenText, containsGluten, customNutrients, energyComposition: energyComposition.value,
             }
         });
 

@@ -1324,6 +1324,7 @@ model CustomIngredient {
   omega3          Float? @default(0)
   cholesterol     Float? @default(0)
   customNutrients Json?
+  energyComposition Json?
 
   vitaminA        Float? @default(0)
   vitaminD        Float? @default(0)
@@ -1427,6 +1428,7 @@ model TableItem {
   omega3          Float?
   cholesterol     Float?
   customNutrients Json?
+  energyComposition Json?
 
   vitaminA        Float?
   vitaminD        Float?

@@ -23,9 +23,13 @@ import {
 import { calculateServingsPerPackage } from "@/features/tables/domain/regulatory-declarations";
 import { decimalText } from "@/features/tables/domain/decimal-display";
 import { isValidExactQuantity } from "@/features/tables/domain/exact-quantity";
+import { energyCompositionSchema } from "@/features/tables/domain/energy-composition";
+import { randomUUID } from "node:crypto";
+import { toSnapshotIngredient } from "@/features/tables/services/authoritative-export";
 
 const ingredientSelectionSchema = z.object({
     ingredient: z.object({ id: safeResourceIdSchema }),
+    energyCompositionOverride: energyCompositionSchema.optional(),
     quantity: z.number().finite().positive().max(10_000_000),
     quantityExact: z.string().max(90).regex(/^\d+(?:\.\d{1,80})?$/).optional(),
     isAddedSugar: z.boolean(),
@@ -79,6 +83,7 @@ function toTrustedIngredientSnapshot(ingredient: SelectedIngredient["ingredient"
         sugarTotal: ingredient.sugarTotal || 0,
         sugarAdded: typeof source.sugarAdded === "number" && Number.isFinite(source.sugarAdded) ? source.sugarAdded : 0,
         customNutrients: readCustomNutrientsSnapshot(ingredient),
+        energyComposition: ingredient.energyComposition ?? undefined,
         ...Object.fromEntries(MICRO_KEYS.map((key) => [key, source[key] ?? null])),
     };
 }
@@ -140,7 +145,7 @@ export async function saveTable(data: {
         const snapshotItemIds = ingredientIds
             .filter((id) => id.startsWith("snapshot-"))
             .map((id) => id.slice("snapshot-".length));
-        const persistedIngredientIds = ingredientIds.filter((id) => !id.startsWith("snapshot-"));
+        const persistedIngredientIds = ingredientIds.filter((id) => !id.startsWith("snapshot-") && !id.startsWith("prep-snapshot-"));
         const [standardIngredients, customIngredients, existingTable] = await Promise.all([
             prisma.ingredient.findMany({ where: { id: { in: persistedIngredientIds } } }),
             prisma.customIngredient.findMany({
@@ -149,7 +154,7 @@ export async function saveTable(data: {
             safeData.id
                 ? prisma.generatedTable.findFirst({
                     where: { id: safeData.id, organizationId: context.organization.id },
-                    select: { id: true },
+                    select: { id: true, uiState: true },
                 })
                 : Promise.resolve(null),
         ]);
@@ -178,9 +183,22 @@ export async function saveTable(data: {
             return { error: "O módulo Open Food Facts não está liberado." };
         }
         const ingredientsById = new Map<string, SelectedIngredient["ingredient"]>();
+        const previousUi = z.object({ preparationIngredients: z.array(z.object({ ingredient: z.record(z.string(), z.unknown()) })).max(200) }).safeParse(existingTable?.uiState);
+        const previousPreparationById = new Map<string, SelectedIngredient["ingredient"]>();
+        if (previousUi.success) {
+            for (const { ingredient } of previousUi.data.preparationIngredients) {
+                const id = ingredient.id;
+                if (typeof id === "string" && safeResourceIdSchema.safeParse(id).success) {
+                    previousPreparationById.set(id, toSnapshotIngredient(ingredient, id));
+                }
+            }
+        }
+        if (safeData.ingredients.some(({ ingredient }) => ingredient.id.startsWith("prep-snapshot-"))) {
+            return { error: "Use ingredientes de preparo apenas na seção de preparo." };
+        }
         for (const ingredient of standardIngredients) ingredientsById.set(ingredient.id, ingredient);
         for (const ingredient of customIngredients) {
-            ingredientsById.set(ingredient.id, ingredient as unknown as SelectedIngredient["ingredient"]);
+            ingredientsById.set(ingredient.id, { ...ingredient, origin: "CUSTOM" });
         }
         for (const item of snapshotItems) {
             ingredientsById.set(`snapshot-${item.id}`, ({
@@ -199,19 +217,41 @@ export async function saveTable(data: {
                 sugarTotal: item.sugarTotal,
                 sugarAdded: item.sugarAdded,
                 customNutrients: item.customNutrients,
+                energyComposition: item.energyComposition,
                 ...Object.fromEntries(MICRO_KEYS.map((key) => [key, item[key]])),
             } as unknown) as SelectedIngredient["ingredient"]);
         }
-        if (ingredientsById.size !== ingredientIds.length) {
-            return { error: "Um ou mais ingredientes são inválidos ou não pertencem à conta." };
+        const missingRecipe = safeData.ingredients.findIndex(({ ingredient }) => !ingredientsById.has(ingredient.id));
+        if (missingRecipe >= 0) {
+            return { error: `O ingrediente da linha ${missingRecipe + 1} da receita está indisponível. Remova-o ou selecione-o novamente.` };
         }
 
-        const trustedPreparationIngredients = preparationIngredients.map((item) => ({
-            ingredient: toTrustedIngredientSnapshot(ingredientsById.get(item.ingredient.id)!),
-            quantity: item.quantity,
-            quantityExact: item.quantityExact ?? decimalText(item.quantity),
-            isAddedSugar: item.isAddedSugar,
-        }));
+        // Preparos de tabelas antigas podem conter o ID original do catálogo.
+        // Use a cópia persistida desta tabela quando a origem estiver indisponível.
+        const trustedPreparation = preparationIngredients.map(({ ingredient }) =>
+            ingredientsById.get(ingredient.id) ?? previousPreparationById.get(ingredient.id),
+        );
+        const missingPreparation = trustedPreparation.findIndex(source => !source);
+        if (missingPreparation >= 0) {
+            return { error: `O ingrediente da linha ${missingPreparation + 1} do preparo está indisponível. Remova-o ou selecione-o novamente.` };
+        }
+        const usedPreparationIds = new Set<string>();
+        const trustedPreparationIngredients = preparationIngredients.map((item, index) => {
+            const source = trustedPreparation[index]!;
+            const id = source.id.startsWith("prep-snapshot-") && !usedPreparationIds.has(source.id)
+                ? source.id : `prep-snapshot-${randomUUID()}`;
+            usedPreparationIds.add(id);
+            return {
+                ingredient: {
+                    ...toTrustedIngredientSnapshot(source),
+                    id,
+                    energyComposition: item.energyCompositionOverride ?? source.energyComposition ?? undefined,
+                },
+                quantity: item.quantity,
+                quantityExact: item.quantityExact ?? decimalText(item.quantity),
+                isAddedSugar: item.isAddedSugar,
+            };
+        });
         const uiStateValue = {
             ...safeData.uiState,
             preparationIngredients: trustedPreparationIngredients,
@@ -263,13 +303,17 @@ export async function saveTable(data: {
             uiState: uiStateValue,
         };
 
+        const usedSnapshotIds = new Set<string>();
         const itemsPayload = safeData.ingredients.map(i => {
             const trustedIngredient = ingredientsById.get(i.ingredient.id)!;
             const ingredient = trustedIngredient as typeof trustedIngredient & { sugarAdded?: number | null };
             const customNutrients = readCustomNutrientsSnapshot(trustedIngredient);
             const previousItem = snapshotItemsById.get(i.ingredient.id);
+            const id = previousItem && !usedSnapshotIds.has(previousItem.id) ? previousItem.id : undefined;
+            if (id) usedSnapshotIds.add(id);
             const exactQuantity = i.quantityExact ?? (previousItem?.quantity === i.quantity ? previousItem.quantityExact : null) ?? decimalText(i.quantity);
             return {
+                id,
                 name: trustedIngredient.name,
                 source: getIngredientSourceLabel({
                     ...(trustedIngredient as unknown as Record<string, unknown>),
@@ -289,46 +333,38 @@ export async function saveTable(data: {
                 sugarTotal: trustedIngredient.sugarTotal || 0,
                 sugarAdded: ingredient.sugarAdded || 0,
                 customNutrients,
+                energyComposition: (i.energyCompositionOverride ?? trustedIngredient.energyComposition ?? undefined) as Prisma.InputJsonValue | undefined,
                 ...readOptionalNutrientSnapshot(trustedIngredient),
             };
         });
 
-        let savedTableId = safeData.id;
-
-        if (safeData.id) {
-            // Transaction: Delete old items, update table, create new items
-            await prisma.$transaction([
-                prisma.tableItem.deleteMany({ where: { tableId: safeData.id } }),
-                prisma.generatedTable.update({
-                    where: { id: safeData.id },
-                    data: payload
-                }),
-                ...itemsPayload.map(item =>
-                    prisma.tableItem.create({
-                        data: { ...item, tableId: safeData.id as string }
-                    })
-                )
-            ]);
-        } else {
-            const created = await prisma.generatedTable.create({
-                data: {
-                    ...payload,
-                    userId: context.user.id,
-                    organizationId: context.organization.id,
-                    items: {
-                        create: itemsPayload
-                    }
-                }
-            });
-            savedTableId = created.id;
-        }
+        const saved = await prisma.$transaction(async (tx) => {
+            const table = safeData.id
+                ? await tx.generatedTable.update({
+                    where: { id: safeData.id, organizationId: context.organization.id },
+                    data: payload,
+                    select: { id: true },
+                })
+                : await tx.generatedTable.create({
+                    data: { ...payload, userId: context.user.id, organizationId: context.organization.id },
+                    select: { id: true },
+                });
+            if (safeData.id) await tx.tableItem.deleteMany({ where: { tableId: table.id } });
+            const items = await Promise.all(itemsPayload.map(item => tx.tableItem.create({
+                data: { ...item, tableId: table.id },
+                select: { id: true },
+            })));
+            return { id: table.id, ingredientIds: items.map(({ id }) => `snapshot-${id}`) };
+        }, { timeout: 15_000 });
 
         revalidatePath("/dashboard");
         revalidatePath("/dashboard/tables");
-        if (savedTableId) {
-            revalidatePath(`/dashboard/edit/${savedTableId}`);
-        }
-        return { success: true, id: savedTableId };
+        revalidatePath(`/dashboard/edit/${saved.id}`);
+        return {
+            success: true,
+            ...saved,
+            preparationIngredientIds: trustedPreparationIngredients.map(({ ingredient }) => ingredient.id),
+        };
     } catch {
         return { error: "Erro ao salvar tabela" };
     }
