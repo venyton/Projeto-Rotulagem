@@ -57,7 +57,17 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from "@/components/ui/dialog";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -104,7 +114,7 @@ import {
 import { checkAnnexXxNutritionClaims, NutritionClaimStatus } from "@/features/tables/domain/annex-xx-claims";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { renderElementAsSvg } from "@/lib/render-element-svg";
@@ -143,6 +153,7 @@ const EDITOR_STEPS = [
     { id: "product", label: "Dados do produto" },
     { id: "formula", label: "Ingredientes" },
     { id: "label", label: "Tabela nutricional" },
+    { id: "export", label: "Documentos e exportação" },
 ] as const;
 type EditorStep = (typeof EDITOR_STEPS)[number]["id"];
 
@@ -446,6 +457,7 @@ export function TableGenerator({
     const [previewTableType, setPreviewTableType] = useState<ExcelTableType>(savedUiState.previewTableType || "VERT");
     const [saving, setSaving] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+    const [exportingFiles, setExportingFiles] = useState(false);
     const [exitDialogOpen, setExitDialogOpen] = useState(false);
     const [pendingExitUrl, setPendingExitUrl] = useState<string | null>(null);
     const suppressBeforeUnloadRef = React.useRef(false);
@@ -605,9 +617,10 @@ export function TableGenerator({
     ), [extraConstituents, enablePreparationSimulator, ingredients, preparationIngredients]);
     const formulationWeight = ingredients.reduce((total, item) => total + (item.quantity || 0), 0);
     const formulaGap = Math.abs(100 - formulationWeight) < 1e-9 ? 0 : 100 - formulationWeight;
+    const hasCompleteFormula = ingredients.length > 0 && ingredients.every((item) => item.quantity > 0);
     const generationBlocker = ingredients.length === 0
         ? "Adicione pelo menos um ingrediente."
-        : ingredients.some((item) => !(item.quantity > 0))
+        : !hasCompleteFormula
             ? "Informe a quantidade de todos os ingredientes."
             : portionSize > 0 ? null : "Informe uma porção válida nos dados do produto.";
     const ingredientEnergyIssues = (item: SelectedIngredient) => {
@@ -628,7 +641,8 @@ export function TableGenerator({
         () => getTotalSugarsIssues(enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients),
         [enablePreparationSimulator, ingredients, preparationIngredients],
     );
-    const exportBlocked = energyIssues.length > 0 || totalSugarsIssues.length > 0;
+    const exportIssues = [...new Set([...energyIssues, ...totalSugarsIssues])];
+    const exportBlocked = exportIssues.length > 0;
 
     const fopStatus = fopReference ? checkFOP(fopReference, fopFoodType) : null;
     const hasFopSeal = !!(fopStatus && (fopStatus.highSugar || fopStatus.highFat || fopStatus.highSodium));
@@ -1459,10 +1473,8 @@ export function TableGenerator({
         if (pendingExitUrl) window.location.assign(pendingExitUrl);
     };
 
-    const resolveExportElement = (elementId: string | string[] = "nutrition-label-container") => {
-        const candidateIds = Array.isArray(elementId) ? elementId : [elementId];
-        const resolvedElementId = candidateIds.find((id) => !!document.getElementById(id));
-        const element = resolvedElementId ? document.getElementById(resolvedElementId) : null;
+    const resolveExportElement = (elementId: string) => {
+        const element = document.getElementById(elementId);
         if (!element) {
             throw new Error("Não foi possível localizar a tabela na tela para exportar.");
         }
@@ -1500,7 +1512,7 @@ export function TableGenerator({
         await new Promise(resolve => setTimeout(resolve, 500));
     };
 
-    const renderLabelCanvas = async (elementId: string | string[] = "nutrition-label-container") => {
+    const renderLabelCanvas = async (elementId: string) => {
         const element = resolveExportElement(elementId);
         await prepareElementForExport(element);
 
@@ -1522,7 +1534,7 @@ export function TableGenerator({
         });
     };
 
-    const renderLabelSvg = async (elementId: string | string[] = "nutrition-label-container") => {
+    const renderLabelSvg = async (elementId: string) => {
         const element = resolveExportElement(elementId);
         await prepareElementForExport(element);
         return renderElementAsSvg(element, `Tabela nutricional editável — ${title || "SoIZI"}`);
@@ -1559,7 +1571,7 @@ export function TableGenerator({
 
     const addElementImageExportsToFiles = async (
         files: ExportFile[],
-        elementId: string | string[],
+        elementId: string,
         baseName: string,
         formats: ImageExportFormat[]
     ) => {
@@ -1671,7 +1683,7 @@ export function TableGenerator({
     };
 
     const handleExportImage = async (formats?: ImageExportFormat[]) => {
-        if (!canExport) return;
+        if (!canExport || exportingFiles) return;
         if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         const targetFormats = formats ?? selectedImageFormats;
         const formatsToExport = targetFormats.length > 0 ? targetFormats : DEFAULT_IMAGE_EXPORT_FORMATS;
@@ -1679,6 +1691,7 @@ export function TableGenerator({
             toast.info("Nenhum formato selecionado. Exportando em PNG.");
         }
 
+        setExportingFiles(true);
         try {
             await waitForPreviewRender();
 
@@ -1691,7 +1704,7 @@ export function TableGenerator({
             for (const target of tableTargets) {
                 await addElementImageExportsToFiles(
                     files,
-                    [target.elementId, "nutrition-label-container"],
+                    target.elementId,
                     `tabela_${target.tableType.toLowerCase()}`,
                     formatsToExport
                 );
@@ -1716,11 +1729,13 @@ export function TableGenerator({
         } catch (error) {
             console.error(error);
             toast.error(error instanceof Error ? error.message : "Não foi possível exportar a tabela em imagem.");
+        } finally {
+            setExportingFiles(false);
         }
     };
 
     const handleExportCompleteZip = async () => {
-        if (!canExport) return;
+        if (!canExport || exportingFiles) return;
         if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         if (!result) {
             toast.error("Gere a tabela antes de exportar.");
@@ -1731,6 +1746,7 @@ export function TableGenerator({
             return;
         }
 
+        setExportingFiles(true);
         const toastId = toast.loading("Gerando pacote completo...");
 
         try {
@@ -1786,6 +1802,8 @@ export function TableGenerator({
         } catch (error) {
             console.error(error);
             toast.error(error instanceof Error ? error.message : "Erro na exportação.", { id: toastId });
+        } finally {
+            setExportingFiles(false);
         }
     };
 
@@ -1807,6 +1825,27 @@ export function TableGenerator({
         link.click();
         document.body.removeChild(link);
     };
+
+    const savedDocumentsNeedSave = !tableId || hasUnsavedChanges || saving;
+    const canShowExportActions = canExport && !!result && !generationBlocker;
+    const fileExportDisabled = exportBlocked || exportingFiles || saving;
+    const renderPreviewLabel = (id: string) => result && (
+        <NutritionalLabel
+            id={id}
+            per100g={result.per100g}
+            perPortion={result.perPortion}
+            portionSize={portionSize}
+            householdMeasure={householdMeasure || "..."}
+            servingsPerPackage={servingsPerPackage}
+            popGroup={popGroup}
+            selectedNutrients={selectedNutrients}
+            extraConstituents={extraConstituents}
+            showDailyValue={showDailyValue}
+            isSupplement={isSupplement}
+            previewType={previewTableType}
+            totalSugarsUnavailable={totalSugarsIssues.length > 0}
+        />
+    );
 
     return (
         <div className="min-w-0 space-y-5">
@@ -1854,7 +1893,7 @@ export function TableGenerator({
                     {saving ? "Salvando..." : "Salvar projeto"}
                 </Button>
             </nav>
-            <h2 ref={stepHeadingRef} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
+            <h2 id="editor-step-heading" ref={stepHeadingRef} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
                 {EDITOR_STEPS.find(step => step.id === editorStep)?.label}
             </h2>
 
@@ -2762,9 +2801,43 @@ export function TableGenerator({
                                     : "A fórmula está " + formatWeight(-formulaGap) + " g acima da base de 100 g."}
                             </p>
                         </div>
-                        <Button type="button" disabled={!!generationBlocker} aria-describedby={generationBlocker ? "formula-generation-requirement" : undefined} onClick={() => showEditorStep("label")}>
-                            Gerar tabela nutricional
-                        </Button>
+                        <div className="flex flex-wrap gap-2">
+                            <Dialog>
+                                <DialogTrigger asChild>
+                                    <Button type="button" variant="outline" disabled={!!generationBlocker || !result} aria-describedby={generationBlocker ? "formula-generation-requirement" : undefined}>
+                                        Pré-visualizar tabela
+                                    </Button>
+                                </DialogTrigger>
+                                <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl" showCloseButton={false}>
+                                    <DialogHeader>
+                                        <DialogTitle>Prévia da tabela nutricional</DialogTitle>
+                                        <DialogDescription>Calculada com os dados atuais da formulação.</DialogDescription>
+                                    </DialogHeader>
+                                    {exportBlocked && (
+                                        <Alert variant="destructive">
+                                            <AlertTitle>Prévia provisória</AlertTitle>
+                                            <AlertDescription>Revise as pendências da formulação antes de usar a tabela no rótulo.</AlertDescription>
+                                        </Alert>
+                                    )}
+                                    <div role="region" aria-label="Tabela nutricional da formulação" tabIndex={0} className="min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                                        {renderPreviewLabel("nutrition-label-container-formula-preview")}
+                                    </div>
+                                    {mandatoryStatements.length > 0 && (
+                                        <div className="text-sm">
+                                            {mandatoryStatements.map((statement) => <p key={statement}>{statement}</p>)}
+                                        </div>
+                                    )}
+                                    <DialogFooter>
+                                        <DialogClose asChild>
+                                            <Button type="button" variant="outline">Voltar à formulação</Button>
+                                        </DialogClose>
+                                    </DialogFooter>
+                                </DialogContent>
+                            </Dialog>
+                            <Button type="button" disabled={!!generationBlocker} aria-describedby={generationBlocker ? "formula-generation-requirement" : undefined} onClick={() => showEditorStep("label")}>
+                                Gerar tabela nutricional
+                            </Button>
+                        </div>
                     </div>
                     {generationBlocker && <p id="formula-generation-requirement" className="mt-2 text-sm text-muted-foreground">{generationBlocker}</p>}
                 </div>
@@ -3091,7 +3164,7 @@ export function TableGenerator({
                                     <details>
                                         <summary className="cursor-pointer">Ver pendências de {energyIssues.length > 0 && totalSugarsIssues.length > 0 ? "energia e açúcares totais" : energyIssues.length > 0 ? "energia" : "açúcares totais"}</summary>
                                         <ul className="mt-2 list-disc pl-5">
-                                            {[...new Set([...energyIssues, ...totalSugarsIssues])].map(issue => <li key={issue}>{issue}</li>)}
+                                            {exportIssues.map(issue => <li key={issue}>{issue}</li>)}
                                         </ul>
                                     </details>
                                 </AlertDescription>
@@ -3114,21 +3187,7 @@ export function TableGenerator({
                                             className="origin-top"
                                             style={{ transform: `scale(${previewScale})`, transformOrigin: "top center" }}
                                         >
-                                            <NutritionalLabel
-                                                per100g={result.per100g}
-                                                perPortion={result.perPortion}
-                                                portionSize={portionSize}
-                                                householdMeasure={householdMeasure || "..."}
-                                                servingsPerPackage={servingsPerPackage}
-                                                popGroup={popGroup}
-                                                selectedNutrients={selectedNutrients}
-                                                extraConstituents={extraConstituents}
-                                                showDailyValue={showDailyValue}
-                                                isSupplement={isSupplement}
-                                                fop={undefined}
-                                                previewType={previewTableType}
-                                                totalSugarsUnavailable={totalSugarsIssues.length > 0}
-                                            />
+                                            {renderPreviewLabel("nutrition-label-container")}
                                         </div>
                                     </div>
                                 </div>
@@ -3166,21 +3225,51 @@ export function TableGenerator({
                     )}
 
                     {result && canExport && (
-                        <div className="shrink-0 border-t bg-card p-4 sm:p-5">
-                            <div className="space-y-5">
-                                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                                    <div>
-                                        <p className={PANEL_EYEBROW_CLASS}>Central de exportação</p>
-                                        <h2 className="mt-1 text-base font-semibold text-foreground">Baixar arquivos</h2>
-                                        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-                                            Escolha uma saída rápida ou baixe os documentos técnicos completos do projeto.
-                                        </p>
-                                    </div>
-                                    <Badge variant="secondary" className="w-fit shrink-0">
-                                        4 arquivos técnicos
-                                    </Badge>
-                                </div>
+                        <CardFooter className="justify-end pt-4">
+                            <Button type="button" onClick={() => showEditorStep("export")}>Ir para documentos e exportação</Button>
+                        </CardFooter>
+                    )}
+                </Card>
+            </div>
 
+            {editorStep === "export" && (
+                <Card role="region" aria-labelledby="editor-step-heading">
+                    <CardContent className="flex flex-col gap-4 p-4 sm:p-5">
+                        {!canExport && (
+                            <Alert>
+                                <AlertTitle>Exportação indisponível</AlertTitle>
+                                <AlertDescription>Seu acesso atual não inclui a permissão para exportar arquivos.</AlertDescription>
+                            </Alert>
+                        )}
+                        {canExport && !canShowExportActions && (
+                            <Empty>
+                                <EmptyHeader>
+                                    <EmptyTitle>A tabela ainda não está pronta</EmptyTitle>
+                                    <EmptyDescription>{generationBlocker || "Aguarde o cálculo da tabela para baixar os arquivos."}</EmptyDescription>
+                                </EmptyHeader>
+                                {generationBlocker && (
+                                    <EmptyContent>
+                                        <Button type="button" variant="outline" onClick={() => showEditorStep(hasCompleteFormula ? "product" : "formula")}>
+                                            {hasCompleteFormula ? "Revisar dados do produto" : "Revisar ingredientes"}
+                                        </Button>
+                                    </EmptyContent>
+                                )}
+                            </Empty>
+                        )}
+                        {canShowExportActions && exportBlocked && (
+                            <Alert variant="destructive">
+                                <AlertTitle>Pendências para exportar</AlertTitle>
+                                <AlertDescription className="flex flex-col items-start gap-2">
+                                    <ul className="list-disc pl-5">
+                                        {exportIssues.map(issue => <li key={issue}>{issue}</li>)}
+                                    </ul>
+                                    <Button type="button" variant="outline" size="sm" onClick={() => showEditorStep("formula")}>Revisar ingredientes</Button>
+                                </AlertDescription>
+                            </Alert>
+                        )}
+                        {exportingFiles && <p role="status" className="text-sm text-muted-foreground">Gerando arquivos...</p>}
+                        {canShowExportActions && (
+                            <div className="flex flex-col gap-5">
                                 <section className="space-y-3" aria-labelledby="label-export-heading">
                                     <div className="flex items-start gap-3">
                                         <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -3199,6 +3288,7 @@ export function TableGenerator({
                                                     type="button"
                                                     variant="outline"
                                                     onClick={() => handleExportImage()}
+                                                    disabled={fileExportDisabled}
                                                     className="min-w-0 flex-1 justify-start"
                                                 >
                                                     <Download data-icon="inline-start" />
@@ -3209,6 +3299,7 @@ export function TableGenerator({
                                                         type="button"
                                                         variant="outline"
                                                         size="icon"
+                                                        disabled={exportingFiles || saving}
                                                         aria-label="Opções de exportação de imagem"
                                                     >
                                                         <ChevronDown aria-hidden="true" />
@@ -3257,7 +3348,7 @@ export function TableGenerator({
                                                     <DropdownMenuItem onClick={() => setSelectedImageFormats(DEFAULT_IMAGE_EXPORT_FORMATS)}>
                                                         Restaurar padrão (PNG)
                                                     </DropdownMenuItem>
-                                                    <DropdownMenuItem onClick={() => handleExportImage(selectedImageFormats)}>
+                                                    <DropdownMenuItem disabled={fileExportDisabled} onClick={() => handleExportImage(selectedImageFormats)}>
                                                         Exportar agora ({selectedImageTableCount} tabela(s))
                                                     </DropdownMenuItem>
                                                 </DropdownMenuGroup>
@@ -3270,6 +3361,7 @@ export function TableGenerator({
                                                     type="button"
                                                     variant="outline"
                                                     onClick={handleExportCompleteZip}
+                                                    disabled={fileExportDisabled}
                                                     className="min-w-0 flex-1 justify-start"
                                                 >
                                                     <Download data-icon="inline-start" />
@@ -3280,6 +3372,7 @@ export function TableGenerator({
                                                         type="button"
                                                         variant="outline"
                                                         size="icon"
+                                                        disabled={exportingFiles || saving}
                                                         aria-label="Opções de exportação do pacote"
                                                     >
                                                         <ChevronDown aria-hidden="true" />
@@ -3322,7 +3415,7 @@ export function TableGenerator({
                                                     <DropdownMenuItem onClick={() => setSelectedTableTypes([])}>
                                                         Limpar seleção
                                                     </DropdownMenuItem>
-                                                    <DropdownMenuItem onClick={handleExportCompleteZip}>
+                                                    <DropdownMenuItem disabled={fileExportDisabled} onClick={handleExportCompleteZip}>
                                                         Exportar pacote ({selectedTableTypes.length})
                                                     </DropdownMenuItem>
                                                 </DropdownMenuGroup>
@@ -3342,21 +3435,26 @@ export function TableGenerator({
                                         </div>
                                     </div>
 
+                                    {savedDocumentsNeedSave && (
+                                        <p role="status" className="text-sm text-muted-foreground">
+                                            {saving ? "Salvando projeto..." : "Salve o projeto para baixar os documentos técnicos ou abrir a ficha técnica."}
+                                        </p>
+                                    )}
                                     <div className="divide-y overflow-hidden rounded-lg border border-border/70 bg-muted/20">
                                         <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
                                             <div className="flex min-w-0 items-start gap-3">
                                                 <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                                                 <div className="min-w-0">
                                                     <h4 className="text-sm font-medium text-foreground">Memorial de cálculo</h4>
-                                                    <p className="mt-0.5 text-xs text-muted-foreground">Valores e fontes da versão salva. Salve as alterações antes de baixar e confira os dados antes de usar.</p>
+                                                    <p className="mt-0.5 text-xs text-muted-foreground">Valores e fontes da versão salva. Confira os dados antes de usar.</p>
                                                 </div>
                                             </div>
                                             <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-                                                <Button type="button" variant="outline" size="sm" onClick={() => handleDownloadDocument("memorial", "pdf")}>
+                                                <Button type="button" variant="outline" size="sm" disabled={savedDocumentsNeedSave || exportBlocked} onClick={() => handleDownloadDocument("memorial", "pdf")}>
                                                     <FileText data-icon="inline-start" aria-hidden="true" />
                                                     Baixar memorial de cálculo (PDF)
                                                 </Button>
-                                                <Button type="button" variant="outline" size="sm" onClick={() => handleDownloadDocument("memorial", "xlsx")}>
+                                                <Button type="button" variant="outline" size="sm" aria-label="Baixar memorial de cálculo (XLSX)" disabled={savedDocumentsNeedSave || exportBlocked} onClick={() => handleDownloadDocument("memorial", "xlsx")}>
                                                     <FileSpreadsheet aria-hidden="true" />
                                                     XLSX
                                                 </Button>
@@ -3370,15 +3468,15 @@ export function TableGenerator({
                                                     <p className="mt-0.5 text-xs text-muted-foreground">Características do produto, nutrição e logística.</p>
                                                 </div>
                                             </div>
-                                            <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
-                                                <Button type="button" variant="outline" size="sm" onClick={() => {
+                                            <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
+                                                <Button type="button" variant="outline" size="sm" disabled={savedDocumentsNeedSave} onClick={() => {
                                                     if (!tableId || hasUnsavedChanges || saving) { toast.info("Salve a tabela antes de gerar a ficha técnica."); return; }
                                                     router.push(`/dashboard/edit/${encodeURIComponent(tableId)}/ficha-tecnica`);
                                                 }}>
                                                     <FileText data-icon="inline-start" aria-hidden="true" />
-                                                    Gerar Ficha Técnica
+                                                    Abrir ficha técnica
                                                 </Button>
-                                                <Button type="button" variant="outline" size="sm" onClick={() => handleDownloadDocument("technical", "xlsx")}>
+                                                <Button type="button" variant="outline" size="sm" aria-label="Baixar ficha técnica (XLSX, modelo anterior)" disabled={savedDocumentsNeedSave || exportBlocked} onClick={() => handleDownloadDocument("technical", "xlsx")}>
                                                     <FileSpreadsheet aria-hidden="true" />
                                                     XLSX (modelo anterior)
                                                 </Button>
@@ -3392,17 +3490,17 @@ export function TableGenerator({
                                         <p className="text-xs font-medium text-foreground">Mais formatos</p>
                                         <p className="mt-0.5 text-xs text-muted-foreground">SVG editável para ajustes fora do sistema.</p>
                                     </div>
-                                    <Button type="button" variant="ghost" size="sm" onClick={() => handleExportImage(["svg"])} className="justify-start sm:justify-center">
+                                    <Button type="button" variant="ghost" size="sm" disabled={fileExportDisabled} onClick={() => handleExportImage(["svg"])} className="justify-start sm:justify-center">
                                         <Download data-icon="inline-start" />
                                         Exportar SVG editável
                                     </Button>
                                 </div>
 
                             </div>
-                        </div>
-                    )}
+                        )}
+                    </CardContent>
                 </Card>
-            </div>
+            )}
 
             {result && (
                 <div className="pointer-events-none absolute right-full top-0 z-[-100] w-[1200px] overflow-hidden bg-white opacity-0" aria-hidden>
