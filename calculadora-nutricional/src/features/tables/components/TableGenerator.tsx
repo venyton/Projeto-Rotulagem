@@ -4,9 +4,12 @@ import { EXTRA_CONSTITUENTS, constituentKey, constituentLabel, includeHistorical
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/utils";
+import { InspectIngredientDialog } from "@/features/ingredients/components/InspectIngredientDialog";
 import { IngredientSelector } from "@/features/ingredients/components/IngredientSelector";
 import { IngredientQuantityInput } from "@/features/tables/components/IngredientQuantityInput";
 import { EnergyCompositionReview } from "@/features/tables/components/EnergyCompositionReview";
+import { TotalSugarsReview } from "@/features/tables/components/TotalSugarsReview";
 import { decimalText } from "@/features/tables/domain/decimal-display";
 import { OpenFoodFactsImporter } from "@/features/open-food-facts/components/OpenFoodFactsImporter";
 import {
@@ -16,6 +19,8 @@ import {
     calculatePreparedProduct,
     getEnergyCalculationIssues,
     getReviewedEnergyIssues,
+    getIngredientTotalSugars,
+    getTotalSugarsIssues,
     isEnergyConstituent,
     CalculatedNutrients,
     applyManualMicronutrientOverrides,
@@ -133,6 +138,13 @@ type ExcelTableType =
     | "100"
     | "SUPLEM"
     | "SUPLEM-POP";
+
+const EDITOR_STEPS = [
+    { id: "product", label: "Dados do produto" },
+    { id: "formula", label: "Ingredientes" },
+    { id: "label", label: "Tabela nutricional" },
+] as const;
+type EditorStep = (typeof EDITOR_STEPS)[number]["id"];
 
 type ImageExportFormat = "png" | "jpeg" | "webp" | "svg";
 type RasterImageExportFormat = Exclude<ImageExportFormat, "svg">;
@@ -332,6 +344,10 @@ export function TableGenerator({
     const [tableId, setTableId] = useState(initialData?.id || "");
     const [title, setTitle] = useState(initialData?.title || "");
     const [productDescription, setProductDescription] = useState(savedUiState.productDescription || "");
+    const [editorStep, setEditorStep] = useState<EditorStep>("product");
+    const stepHeadingRef = React.useRef<HTMLHeadingElement>(null);
+    const focusStepRef = React.useRef(false);
+    const newIngredientRef = React.useRef<string | null>(null);
     const [ingredients, setIngredients] = useState<SelectedIngredient[]>(initialData?.ingredients || []);
     const [portionSize, setPortionSize] = useState<number>(initialData?.portionSize || 0);
     const [householdMeasureCode, setHouseholdMeasureCode] = useState<HouseholdMeasureCode>(
@@ -587,6 +603,19 @@ export function TableGenerator({
         (enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients).map(({ ingredient }) => ingredient.customNutrients),
         enablePreparationSimulator,
     ), [extraConstituents, enablePreparationSimulator, ingredients, preparationIngredients]);
+    const formulationWeight = ingredients.reduce((total, item) => total + (item.quantity || 0), 0);
+    const formulaGap = Math.abs(100 - formulationWeight) < 1e-9 ? 0 : 100 - formulationWeight;
+    const generationBlocker = ingredients.length === 0
+        ? "Adicione pelo menos um ingrediente."
+        : ingredients.some((item) => !(item.quantity > 0))
+            ? "Informe a quantidade de todos os ingredientes."
+            : portionSize > 0 ? null : "Informe uma porção válida nos dados do produto.";
+    const ingredientEnergyIssues = (item: SelectedIngredient) => {
+        const entries = [{ ...item, quantity: item.quantity > 0 ? item.quantity : 1 }];
+        const prefix = item.ingredient.name + ": ";
+        return [...new Set([...getEnergyCalculationIssues(entries), ...getReviewedEnergyIssues(entries)])]
+            .map(issue => issue.startsWith(prefix) ? issue.slice(prefix.length) : issue);
+    };
     const energyIssues = React.useMemo(() => [
         ...getEnergyCalculationIssues(enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients, regulatoryCategory),
         ...getReviewedEnergyIssues(enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients),
@@ -595,6 +624,11 @@ export function TableGenerator({
         ...(enablePreparationSimulator && !(preparationPowderBatch > 0 && preparationReadyPortion > 0 && preparationYield > 0)
             ? ["Informe a quantidade de pó, a porção pronta e o rendimento final antes de exportar."] : []),
     ], [enablePreparationSimulator, ingredients, preparationIngredients, regulatoryCategory, historicalConstituents, preparationPowderBatch, preparationReadyPortion, preparationYield]);
+    const totalSugarsIssues = React.useMemo(
+        () => getTotalSugarsIssues(enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients),
+        [enablePreparationSimulator, ingredients, preparationIngredients],
+    );
+    const exportBlocked = energyIssues.length > 0 || totalSugarsIssues.length > 0;
 
     const fopStatus = fopReference ? checkFOP(fopReference, fopFoodType) : null;
     const hasFopSeal = !!(fopStatus && (fopStatus.highSugar || fopStatus.highFat || fopStatus.highSodium));
@@ -697,7 +731,7 @@ export function TableGenerator({
     }, [availableTableOptionValues, previewTableOptions, previewTableType]);
 
     useEffect(() => {
-        if (!result) return;
+        if (editorStep !== "label" || !result) return;
 
         const viewport = previewViewportRef.current;
         const content = previewContentRef.current;
@@ -729,6 +763,7 @@ export function TableGenerator({
             window.removeEventListener("resize", updatePreviewSize);
         };
     }, [
+        editorStep,
         householdMeasure,
         popGroup,
         portionSize,
@@ -891,15 +926,49 @@ export function TableGenerator({
         }
     };
 
-    const handleAddIngredient = (ing: IngredientDto) => {
-        setIngredients(prev => [
-            ...prev,
-            {
-                ingredient: ing,
-                quantity: 0,
-                isAddedSugar: isLikelyAddedSugarIngredient(ing.name),
-            },
-        ]);
+    const showEditorStep = (step: EditorStep) => {
+        if (step === editorStep || (step === "label" && generationBlocker)) return;
+        focusStepRef.current = true;
+        setEditorStep(step);
+    };
+
+    useEffect(() => {
+        if (!focusStepRef.current) return;
+        focusStepRef.current = false;
+        stepHeadingRef.current?.focus({ preventScroll: true });
+        stepHeadingRef.current?.scrollIntoView({ block: "start" });
+    }, [editorStep]);
+
+    useEffect(() => {
+        const id = newIngredientRef.current;
+        if (!id || editorStep !== "formula") return;
+        const index = ingredients.findIndex(({ ingredient }) => ingredient.id === id);
+        if (index < 0) return;
+        const frame = requestAnimationFrame(() => {
+            newIngredientRef.current = null;
+            const row = document.getElementById("formula-ingredient-" + index);
+            row?.scrollIntoView({ block: "nearest" });
+            row?.querySelector<HTMLInputElement>('input[aria-label^="Quantidade de "]')?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [ingredients, editorStep]);
+
+    const handleAddIngredient = (ingredient: IngredientDto) => {
+        const index = ingredients.findIndex((item) => item.ingredient.id === ingredient.id);
+        if (index >= 0) {
+            requestAnimationFrame(() => {
+                const row = document.getElementById("formula-ingredient-" + index);
+                row?.scrollIntoView({ block: "nearest" });
+                row?.querySelector<HTMLInputElement>('input[aria-label^="Quantidade de "]')?.focus({ preventScroll: true });
+            });
+            toast.info(ingredient.name + " já está na formulação.");
+            return;
+        }
+        newIngredientRef.current = ingredient.id;
+        setIngredients(previous => previous.some(item => item.ingredient.id === ingredient.id)
+            ? previous
+            : [...previous, { ingredient, quantity: 0, isAddedSugar: isLikelyAddedSugarIngredient(ingredient.name) }]);
+        toast.success(ingredient.name + " adicionado à formulação.");
     };
 
     const handleAddPreparationIngredient = (ing: IngredientDto) => {
@@ -1603,7 +1672,7 @@ export function TableGenerator({
 
     const handleExportImage = async (formats?: ImageExportFormat[]) => {
         if (!canExport) return;
-        if (energyIssues.length) { toast.error("Resolva as pendências do valor energético antes de exportar."); return; }
+        if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         const targetFormats = formats ?? selectedImageFormats;
         const formatsToExport = targetFormats.length > 0 ? targetFormats : DEFAULT_IMAGE_EXPORT_FORMATS;
         if (targetFormats.length === 0) {
@@ -1652,7 +1721,7 @@ export function TableGenerator({
 
     const handleExportCompleteZip = async () => {
         if (!canExport) return;
-        if (energyIssues.length) { toast.error("Resolva as pendências do valor energético antes de exportar."); return; }
+        if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         if (!result) {
             toast.error("Gere a tabela antes de exportar.");
             return;
@@ -1721,7 +1790,7 @@ export function TableGenerator({
     };
 
     const handleDownloadDocument = (documentType: "memorial" | "technical", format: "pdf" | "xlsx") => {
-        if (energyIssues.length) { toast.error("Resolva as pendências do valor energético antes de exportar."); return; }
+        if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         if (!tableId) {
             toast.info("Salve o projeto antes de baixar os documentos técnicos.");
             return;
@@ -1766,21 +1835,30 @@ export function TableGenerator({
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(23rem,30rem)_minmax(0,1fr)] lg:items-start">
-            <aside className="editor-workbench-rail" aria-label="Dados para montar a tabela nutricional">
-                <div className="editor-workbench-intro">
-                    <div>
-                        <p className={PANEL_EYEBROW_CLASS}>Área de entrada</p>
-                        <h2 className="mt-1 text-base font-semibold text-foreground">Monte a tabela por etapas</h2>
-                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">Defina o produto, monte a formulação e só então inclua informações complementares.</p>
-                    </div>
-                    <ol className="editor-workbench-steps" aria-label="Etapas da formulação">
-                        <li><span>1</span> Produto</li>
-                        <li><span>2</span> Formulação</li>
-                        <li><span>3</span> Detalhes</li>
-                    </ol>
-                </div>
+            <div className="flex min-w-0 flex-col gap-4">
+            <nav aria-label="Etapas do editor" className="flex flex-wrap items-center gap-2">
+                {EDITOR_STEPS.map(step => (
+                    <Button
+                        key={step.id}
+                        type="button"
+                        variant={editorStep === step.id ? "default" : "outline"}
+                        aria-current={editorStep === step.id ? "step" : undefined}
+                        disabled={step.id === "label" && !!generationBlocker}
+                        onClick={() => showEditorStep(step.id)}
+                    >
+                        {step.label}
+                    </Button>
+                ))}
+                <Button type="button" variant="outline" onClick={() => void handleSave()} disabled={saving} className="sm:ml-auto">
+                    <Save data-icon="inline-start" aria-hidden="true" />
+                    {saving ? "Salvando..." : "Salvar projeto"}
+                </Button>
+            </nav>
+            <h2 ref={stepHeadingRef} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
+                {EDITOR_STEPS.find(step => step.id === editorStep)?.label}
+            </h2>
 
+            <section className={cn("editor-workbench-rail", editorStep !== "product" && "hidden")} aria-label="Dados do produto">
                 <Card className="editor-workbench-section overflow-hidden">
                     <CardHeader className="editor-workbench-section-header px-5 py-4">
                         <div className="flex items-center justify-between gap-3">
@@ -1840,7 +1918,7 @@ export function TableGenerator({
                                     </p>
                                 )}
                                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                                    <Label className="inline-flex items-center gap-1.5">
+                                    <Label htmlFor="portion-size" className="inline-flex items-center gap-1.5">
                                         Porção (g)
                                         <HelpTip>Quantidade de alimento usada como referência no rótulo. Ela aparece na tabela e define o cálculo por porção.</HelpTip>
                                     </Label>
@@ -1883,6 +1961,7 @@ export function TableGenerator({
                                     )}
                                 </div>
                                 <Input
+                                    id="portion-size"
                                     type="number"
                                     value={portionSize || ''}
                                     onChange={e => setPortionSize(parseDecimalInput(e.target.value))}
@@ -2246,279 +2325,6 @@ export function TableGenerator({
                                     {complianceWarnings.map((warning) => (
                                         <p key={warning}>- {warning}</p>
                                     ))}
-                                </div>
-                            )}
-                        </div>
-
-                        <div className="elevation-bordered overflow-hidden rounded-lg bg-card">
-                            <div className={PANEL_HEADER_CLASS}>
-                                <div className="flex min-w-0 flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
-                                    <h3 className="inline-flex min-w-0 items-center gap-1.5 break-words text-sm font-semibold [overflow-wrap:anywhere]">
-                                        Ingredientes / Formulação
-                                        <HelpTip>
-                                            {canUseOpenFoodFacts
-                                                ? "Monte a receita com ingredientes da base, ingredientes próprios ou produtos importados do Open Food Facts."
-                                                : "Monte a receita com ingredientes da base ou ingredientes próprios."}
-                                        </HelpTip>
-                                    </h3>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="w-full whitespace-normal sm:w-auto"
-                                        onClick={clearIngredients}
-                                        disabled={ingredients.length === 0}
-                                    >
-                                        Limpar selecionados
-                                    </Button>
-                                </div>
-                            </div>
-                            <div className="space-y-4 p-4">
-                                <p className="text-sm text-muted-foreground">Informe quantidades em gramas, miligramas ou microgramas. O valor é preservado com até 80 casas decimais em gramas.</p>
-                                <IngredientSelector onSelect={handleAddIngredient} />
-                                {canUseOpenFoodFacts ? <OpenFoodFactsImporter onSelect={handleAddIngredient} /> : null}
-
-                                <div className="space-y-2">
-                                    {ingredients.map((item, idx) => (
-                                        <div
-                                            key={idx}
-                                            className="elevation-sunken grid min-w-0 gap-3 rounded-lg bg-muted/30 p-3 sm:flex sm:items-end"
-                                        >
-                                            <div className="flex-1 space-y-1">
-                                                <div className="break-words text-sm font-medium [overflow-wrap:anywhere]">{item.ingredient.name}</div>
-                                                <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} onChange={value => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <div className="w-48 max-w-full shrink-0">
-                                                        <IngredientQuantityInput
-                                                            key={`${item.ingredient.id}-${idx}`}
-                                                            ingredientName={item.ingredient.name}
-                                                            value={item.quantity}
-                                                            exactValue={item.quantityExact}
-                                                            onChange={(value, exactValue) => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, quantity: value, quantityExact: exactValue } : entry))}
-                                                        />
-                                                    </div>
-                                                    <div className="flex min-w-0 items-start gap-2">
-                                                        <Checkbox
-                                                            id={`added-sugar-${idx}`}
-                                                            checked={item.isAddedSugar}
-                                                            onCheckedChange={(c) => updateIngredient(idx, 'isAddedSugar', !!c)}
-                                                            className="mt-0.5"
-                                                        />
-                                                        <label
-                                                            htmlFor={`added-sugar-${idx}`}
-                                                            className="min-w-0 cursor-pointer space-y-0.5 text-xs leading-tight"
-                                                        >
-                                                            <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 font-medium">
-                                                                Conta como açúcar adicionado
-                                                                <HelpTip>Marque quando o ingrediente for açúcar, mel, xarope, maltodextrina ou similar. Isso entra no cálculo de açúcares adicionados e pode ativar lupa.</HelpTip>
-                                                            </span>
-                                                        </label>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <Button
-                                                variant="destructive"
-                                                size="icon"
-                                                className="justify-self-end sm:shrink-0"
-                                                onClick={() => removeIngredient(idx)}
-                                            >
-                                                <Trash2 className="h-4 w-4" />
-                                            </Button>
-                                        </div>
-                                    ))}
-                                    {ingredients.length === 0 && (
-                                        <div className="elevation-bordered rounded-lg border-dashed bg-card py-4 text-center text-sm text-muted-foreground">
-                                            Adicione ingredientes para começar.
-                                        </div>
-                                    )}
-                                </div>
-                                {ingredients.length > 0 && (
-                                    <div className="elevation-sunken mt-4 flex items-center justify-between rounded-lg bg-muted/30 p-4">
-                                        <span className="font-semibold text-sm">Peso Total dos Ingredientes:</span>
-                                        <span className="font-bold text-lg text-primary">{formatWeight(ingredients.reduce((acc, item) => acc + (item.quantity || 0), 0))} g</span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className={`${PANEL_MUTED_CLASS} overflow-hidden`}>
-                            <div className={PANEL_HEADER_CLASS}>
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="inline-flex min-w-0 items-center gap-2">
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-7 w-7 shrink-0"
-                                            aria-label="Mostrar ou ocultar simulador de preparo"
-                                            aria-expanded={preparationSectionOpen}
-                                            onClick={() => setPreparationSectionOpen((current) => !current)}
-                                        >
-                                            <ChevronDown className={`h-4 w-4 transition-transform ${preparationSectionOpen ? "rotate-0" : "-rotate-90"}`} />
-                                        </Button>
-                                        <h3 className="inline-flex items-center gap-1.5 text-sm font-semibold">
-                                            Simulador de Preparo
-                                            <HelpTip>Use para misturas para bolo e outros produtos transformados. A porção usa somente o pó; a coluna de 100 g usa o produto pronto com os ingredientes adicionados e o rendimento final.</HelpTip>
-                                        </h3>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Checkbox
-                                            id="preparation-simulator"
-                                            checked={enablePreparationSimulator}
-                                            onCheckedChange={(value) => {
-                                                const checked = !!value;
-                                                setEnablePreparationSimulator(checked);
-                                                setPreparationSectionOpen(checked);
-                                            }}
-                                        />
-                                        <label htmlFor="preparation-simulator" className="cursor-pointer text-xs font-medium text-muted-foreground">
-                                            Produto com transformação
-                                        </label>
-                                    </div>
-                                </div>
-                            </div>
-                            {preparationSectionOpen && (
-                                <div className="space-y-4 p-4">
-                                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                        <div className="space-y-1.5 md:col-span-2">
-                                            <Label htmlFor="preparation-instructions">Instrução de preparo</Label>
-                                            <Textarea
-                                                id="preparation-instructions"
-                                                value={preparationInstructions}
-                                                onChange={(event) => setPreparationInstructions(event.target.value)}
-                                                placeholder="ex: Misturar o conteúdo do pacote com 2 ovos, 150 ml de leite e 40 g de manteiga. Assar até obter 420 g de bolo pronto."
-                                                rows={3}
-                                                className="min-h-20 resize-y leading-relaxed"
-                                            />
-                                        </div>
-                                        <div className="space-y-1.5">
-                                            <Label htmlFor="ready-portion-size">Porção de referência pronta (g)</Label>
-                                            <Input
-                                                id="ready-portion-size"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={preparationReadyPortionSize}
-                                                onChange={(event) => setPreparationReadyPortionSize(event.target.value)}
-                                                placeholder="ex: 60"
-                                            />
-                                        </div>
-                                        <div className="space-y-1.5">
-                                            <Label htmlFor="powder-batch-weight">Pó usado no preparo (g)</Label>
-                                            <Input
-                                                id="powder-batch-weight"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={preparationPowderBatchWeight}
-                                                onChange={(event) => setPreparationPowderBatchWeight(event.target.value)}
-                                                placeholder="ex: 200"
-                                            />
-                                        </div>
-                                        <div className="space-y-1.5">
-                                            <Label htmlFor="prepared-final-yield">Rendimento final pronto (g)</Label>
-                                            <Input
-                                                id="prepared-final-yield"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={preparationFinalYield}
-                                                onChange={(event) => setPreparationFinalYield(event.target.value)}
-                                                placeholder="ex: 414"
-                                            />
-                                        </div>
-                                        <div className="space-y-1.5">
-                                            <Label htmlFor="powder-portion-size">Pó equivalente por porção (g)</Label>
-                                            <Input
-                                                id="powder-portion-size"
-                                                type="text"
-                                                inputMode="decimal"
-                                                value={preparationPowderPortionSize}
-                                                onChange={(event) => setPreparationPowderPortionSize(event.target.value)}
-                                                placeholder={calculatedPowderPortion > 0 ? formatWeight(calculatedPowderPortion) : "ex: 29"}
-                                            />
-                                            <div className="type-caption text-muted-foreground">
-                                                {calculatedPowderPortion > 0
-                                                    ? `Automático: ${formatWeight(calculatedPowderPortion)} g de pó para ${formatWeight(preparationReadyPortion)} g pronto.`
-                                                    : "Se vazio, calcula pelo pó usado, porção pronta e rendimento final."}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div className="elevation-bordered rounded-lg bg-card p-3">
-                                        <div className="mb-3 flex items-center justify-between gap-2">
-                                            <div className="text-sm font-semibold">Ingredientes adicionados no preparo</div>
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={clearPreparationIngredients}
-                                                disabled={preparationIngredients.length === 0}
-                                            >
-                                                Limpar
-                                            </Button>
-                                        </div>
-                                        <IngredientSelector onSelect={handleAddPreparationIngredient} />
-                                        <div className="mt-3 space-y-2">
-                                            {preparationIngredients.map((item, idx) => (
-                                                <div
-                                                    key={`prep-${idx}`}
-                                                    className="elevation-sunken flex items-end gap-3 rounded-lg bg-muted/30 p-3"
-                                                >
-                                                    <div className="flex-1 space-y-1">
-                                                        <div className="font-medium text-sm">{item.ingredient.name}</div>
-                                                        <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} onChange={value => setPreparationIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
-                                                        <div className="flex items-center gap-2">
-                                                            <div className="w-48 max-w-full">
-                                                                <IngredientQuantityInput
-                                                                    key={`${item.ingredient.id}-${idx}`}
-                                                                    ingredientName={item.ingredient.name}
-                                                                    value={item.quantity}
-                                                                    exactValue={item.quantityExact}
-                                                                    onChange={(value, exactValue) => setPreparationIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, quantity: value, quantityExact: exactValue } : entry))}
-                                                                />
-                                                            </div>
-                                                            <div className="flex items-start gap-2">
-                                                                <Checkbox
-                                                                    id={`prep-added-sugar-${idx}`}
-                                                                    checked={item.isAddedSugar}
-                                                                    onCheckedChange={(value) => updatePreparationIngredient(idx, "isAddedSugar", !!value)}
-                                                                    className="mt-0.5"
-                                                                />
-                                                                <label htmlFor={`prep-added-sugar-${idx}`} className="cursor-pointer text-xs font-medium leading-tight">
-                                                                    Conta como açúcar adicionado
-                                                                </label>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <Button
-                                                        variant="destructive"
-                                                        size="icon"
-                                                        onClick={() => removePreparationIngredient(idx)}
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </Button>
-                                                </div>
-                                            ))}
-                                            {preparationIngredients.length === 0 && (
-                                                <div className="elevation-bordered rounded-lg border-dashed bg-card py-4 text-center text-sm text-muted-foreground">
-                                                    Adicione ovo, leite, manteiga, água ou outros ingredientes do preparo.
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    <div className="elevation-bordered grid grid-cols-1 gap-3 rounded-lg bg-card p-3 text-xs md:grid-cols-2">
-                                        <div>
-                                            <div className="font-semibold text-foreground">Memorial de cálculo</div>
-                                            <div className="mt-1 text-muted-foreground">
-                                                Massa antes do preparo: {formatWeight(preparationTotalBeforeHeat)} g. Perda: {formatWeight(preparationLoss)} g ({preparationLossPercent.toFixed(2).replace(".", ",")}%). Rendimento: {formatWeight(preparationYield)} g.
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <div className="font-semibold text-foreground">Aplicação na tabela</div>
-                                            <div className="mt-1 text-muted-foreground">
-                                                Porção: {formatWeight(preparationPowderPortion)} g de pó. Coluna 100 g: produto pronto com ingredientes adicionados e rendimento final.
-                                            </div>
-                                        </div>
-                                    </div>
                                 </div>
                             )}
                         </div>
@@ -2938,9 +2744,308 @@ export function TableGenerator({
                     )}
                 </Card>
 
-            </aside>
+            </section>
+            {editorStep === "product" && (
+                <div className="flex justify-end">
+                    <Button type="button" onClick={() => showEditorStep("formula")}>Montar formulação</Button>
+                </div>
+            )}
 
-            <div className="space-y-5 lg:sticky lg:self-start" style={{ top: "4rem" }}>
+            <section className={cn("min-w-0", editorStep !== "formula" && "hidden")} aria-label="Montar formulação">
+                <div className="sticky top-0 z-10 rounded-lg border bg-background p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-col gap-1">
+                            <p className="text-sm font-semibold">Total da formulação <span className="tabular-nums">{formatWeight(formulationWeight)} g</span></p>
+                            <p className="text-xs text-muted-foreground">
+                                {formulaGap === 0 ? "Base de 100 g completa" : formulaGap > 0
+                                    ? "Para uma base de 100 g, faltam " + formatWeight(formulaGap) + " g."
+                                    : "A fórmula está " + formatWeight(-formulaGap) + " g acima da base de 100 g."}
+                            </p>
+                        </div>
+                        <Button type="button" disabled={!!generationBlocker} aria-describedby={generationBlocker ? "formula-generation-requirement" : undefined} onClick={() => showEditorStep("label")}>
+                            Gerar tabela nutricional
+                        </Button>
+                    </div>
+                    {generationBlocker && <p id="formula-generation-requirement" className="mt-2 text-sm text-muted-foreground">{generationBlocker}</p>}
+                </div>
+                <div className="mt-4 flex flex-col gap-4">
+              <div className="elevation-bordered overflow-hidden rounded-lg bg-card">
+                  <div className={PANEL_HEADER_CLASS}>
+                      <div className="flex min-w-0 flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <h3 className="inline-flex min-w-0 items-center gap-1.5 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+                              Ingredientes da formulação
+                              <HelpTip>
+                                  {canUseOpenFoodFacts
+                                      ? "Monte a receita com ingredientes da base, ingredientes próprios ou produtos importados do Open Food Facts."
+                                      : "Monte a receita com ingredientes da base ou ingredientes próprios."}
+                              </HelpTip>
+                          </h3>
+                          <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="w-full whitespace-normal sm:w-auto"
+                              onClick={clearIngredients}
+                              disabled={ingredients.length === 0}
+                          >
+                              Limpar selecionados
+                          </Button>
+                      </div>
+                  </div>
+                  <div className="space-y-4 p-4">
+                      <p className="text-sm text-muted-foreground">Informe quantidades em gramas, miligramas ou microgramas. O valor é preservado com até 80 casas decimais em gramas.</p>
+                      <IngredientSelector onSelect={handleAddIngredient} />
+                      {canUseOpenFoodFacts ? <OpenFoodFactsImporter onSelect={handleAddIngredient} /> : null}
+
+                      <div className="space-y-2">
+                          {ingredients.map((item, idx) => (
+                              <div
+                                  key={idx}
+                                  id={"formula-ingredient-" + idx}
+                                    className="elevation-sunken scroll-mt-48 grid min-w-0 gap-3 rounded-lg bg-muted/30 p-3 sm:flex sm:items-start"
+                              >
+                                  <div className="flex-1 space-y-1">
+                                      <div className="break-words text-sm font-medium [overflow-wrap:anywhere]">{item.ingredient.name}</div>
+                                      <TotalSugarsReview item={item} onChange={value => updateIngredient(idx, "totalSugarsOverride", value)} />
+                                      <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} issues={ingredientEnergyIssues(item)} onChange={value => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
+                                      <div className="flex flex-wrap items-center gap-2">
+                                          <div className="w-48 max-w-full shrink-0">
+                                              <IngredientQuantityInput
+                                                  key={`${item.ingredient.id}-${idx}`}
+                                                  ingredientName={item.ingredient.name}
+                                                  value={item.quantity}
+                                                  exactValue={item.quantityExact}
+                                                  onChange={(value, exactValue) => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, quantity: value, quantityExact: exactValue } : entry))}
+                                              />
+                                          </div>
+                                          <div className="flex min-w-0 items-start gap-2">
+                                              <Checkbox
+                                                  id={`added-sugar-${idx}`}
+                                                  checked={item.isAddedSugar}
+                                                  onCheckedChange={(c) => updateIngredient(idx, 'isAddedSugar', !!c)}
+                                                  className="mt-0.5"
+                                              />
+                                              <label
+                                                  htmlFor={`added-sugar-${idx}`}
+                                                  className="min-w-0 cursor-pointer space-y-0.5 text-xs leading-tight"
+                                              >
+                                                  <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 font-medium">
+                                                      Conta como açúcar adicionado
+                                                      <HelpTip>Marque quando o ingrediente for açúcar, mel, xarope, maltodextrina ou similar. Isso entra no cálculo de açúcares adicionados e pode ativar lupa.</HelpTip>
+                                                  </span>
+                                              </label>
+                                          </div>
+                                      </div>
+                                  </div>
+                                <div className="flex justify-end gap-2">
+                                    <InspectIngredientDialog ingredient={{ ...item.ingredient, sugarTotal: getIngredientTotalSugars(item) }} />
+                                    <Button
+                                        type="button"
+                                        variant="destructive"
+                                        size="icon"
+                                        aria-label={"Remover " + item.ingredient.name}
+                                        onClick={() => removeIngredient(idx)}
+                                    >
+                                        <Trash2 aria-hidden="true" />
+                                    </Button>
+                                </div>
+                              </div>
+                          ))}
+                          {ingredients.length === 0 && (
+                              <div className="elevation-bordered rounded-lg border-dashed bg-card py-4 text-center text-sm text-muted-foreground">
+                                  Adicione ingredientes para começar.
+                              </div>
+                          )}
+                      </div>
+                  </div>
+              </div>
+
+              <div className={`${PANEL_MUTED_CLASS} overflow-hidden`}>
+                  <div className={PANEL_HEADER_CLASS}>
+                      <div className="flex items-center justify-between gap-2">
+                          <div className="inline-flex min-w-0 items-center gap-2">
+                              <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 shrink-0"
+                                  aria-label="Mostrar ou ocultar simulador de preparo"
+                                  aria-expanded={preparationSectionOpen}
+                                  onClick={() => setPreparationSectionOpen((current) => !current)}
+                              >
+                                  <ChevronDown className={`h-4 w-4 transition-transform ${preparationSectionOpen ? "rotate-0" : "-rotate-90"}`} />
+                              </Button>
+                              <h3 className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                                  Simulador de Preparo
+                                  <HelpTip>Use para misturas para bolo e outros produtos transformados. A porção usa somente o pó; a coluna de 100 g usa o produto pronto com os ingredientes adicionados e o rendimento final.</HelpTip>
+                              </h3>
+                          </div>
+                          <div className="flex items-center gap-2">
+                              <Checkbox
+                                  id="preparation-simulator"
+                                  checked={enablePreparationSimulator}
+                                  onCheckedChange={(value) => {
+                                      const checked = !!value;
+                                      setEnablePreparationSimulator(checked);
+                                      setPreparationSectionOpen(checked);
+                                  }}
+                              />
+                              <label htmlFor="preparation-simulator" className="cursor-pointer text-xs font-medium text-muted-foreground">
+                                  Produto com transformação
+                              </label>
+                          </div>
+                      </div>
+                  </div>
+                  {preparationSectionOpen && (
+                      <div className="space-y-4 p-4">
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                              <div className="space-y-1.5 md:col-span-2">
+                                  <Label htmlFor="preparation-instructions">Instrução de preparo</Label>
+                                  <Textarea
+                                      id="preparation-instructions"
+                                      value={preparationInstructions}
+                                      onChange={(event) => setPreparationInstructions(event.target.value)}
+                                      placeholder="ex: Misturar o conteúdo do pacote com 2 ovos, 150 ml de leite e 40 g de manteiga. Assar até obter 420 g de bolo pronto."
+                                      rows={3}
+                                      className="min-h-20 resize-y leading-relaxed"
+                                  />
+                              </div>
+                              <div className="space-y-1.5">
+                                  <Label htmlFor="ready-portion-size">Porção de referência pronta (g)</Label>
+                                  <Input
+                                      id="ready-portion-size"
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={preparationReadyPortionSize}
+                                      onChange={(event) => setPreparationReadyPortionSize(event.target.value)}
+                                      placeholder="ex: 60"
+                                  />
+                              </div>
+                              <div className="space-y-1.5">
+                                  <Label htmlFor="powder-batch-weight">Pó usado no preparo (g)</Label>
+                                  <Input
+                                      id="powder-batch-weight"
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={preparationPowderBatchWeight}
+                                      onChange={(event) => setPreparationPowderBatchWeight(event.target.value)}
+                                      placeholder="ex: 200"
+                                  />
+                              </div>
+                              <div className="space-y-1.5">
+                                  <Label htmlFor="prepared-final-yield">Rendimento final pronto (g)</Label>
+                                  <Input
+                                      id="prepared-final-yield"
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={preparationFinalYield}
+                                      onChange={(event) => setPreparationFinalYield(event.target.value)}
+                                      placeholder="ex: 414"
+                                  />
+                              </div>
+                              <div className="space-y-1.5">
+                                  <Label htmlFor="powder-portion-size">Pó equivalente por porção (g)</Label>
+                                  <Input
+                                      id="powder-portion-size"
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={preparationPowderPortionSize}
+                                      onChange={(event) => setPreparationPowderPortionSize(event.target.value)}
+                                      placeholder={calculatedPowderPortion > 0 ? formatWeight(calculatedPowderPortion) : "ex: 29"}
+                                  />
+                                  <div className="type-caption text-muted-foreground">
+                                      {calculatedPowderPortion > 0
+                                          ? `Automático: ${formatWeight(calculatedPowderPortion)} g de pó para ${formatWeight(preparationReadyPortion)} g pronto.`
+                                          : "Se vazio, calcula pelo pó usado, porção pronta e rendimento final."}
+                                  </div>
+                              </div>
+                          </div>
+
+                          <div className="elevation-bordered rounded-lg bg-card p-3">
+                              <div className="mb-3 flex items-center justify-between gap-2">
+                                  <div className="text-sm font-semibold">Ingredientes adicionados no preparo</div>
+                                  <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={clearPreparationIngredients}
+                                      disabled={preparationIngredients.length === 0}
+                                  >
+                                      Limpar
+                                  </Button>
+                              </div>
+                              <IngredientSelector onSelect={handleAddPreparationIngredient} />
+                              <div className="mt-3 space-y-2">
+                                  {preparationIngredients.map((item, idx) => (
+                                      <div
+                                          key={`prep-${idx}`}
+                                          className="elevation-sunken flex items-end gap-3 rounded-lg bg-muted/30 p-3"
+                                      >
+                                          <div className="flex-1 space-y-1">
+                                              <div className="font-medium text-sm">{item.ingredient.name}</div>
+                                              <TotalSugarsReview item={item} onChange={value => updatePreparationIngredient(idx, "totalSugarsOverride", value)} />
+                                              <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} issues={ingredientEnergyIssues(item)} onChange={value => setPreparationIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
+                                              <div className="flex items-center gap-2">
+                                                  <div className="w-48 max-w-full">
+                                                      <IngredientQuantityInput
+                                                          key={`${item.ingredient.id}-${idx}`}
+                                                          ingredientName={item.ingredient.name}
+                                                          value={item.quantity}
+                                                          exactValue={item.quantityExact}
+                                                          onChange={(value, exactValue) => setPreparationIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, quantity: value, quantityExact: exactValue } : entry))}
+                                                      />
+                                                  </div>
+                                                  <div className="flex items-start gap-2">
+                                                      <Checkbox
+                                                          id={`prep-added-sugar-${idx}`}
+                                                          checked={item.isAddedSugar}
+                                                          onCheckedChange={(value) => updatePreparationIngredient(idx, "isAddedSugar", !!value)}
+                                                          className="mt-0.5"
+                                                      />
+                                                      <label htmlFor={`prep-added-sugar-${idx}`} className="cursor-pointer text-xs font-medium leading-tight">
+                                                          Conta como açúcar adicionado
+                                                      </label>
+                                                  </div>
+                                              </div>
+                                          </div>
+                                          <Button
+                                              variant="destructive"
+                                              size="icon"
+                                              onClick={() => removePreparationIngredient(idx)}
+                                          >
+                                              <Trash2 className="h-4 w-4" />
+                                          </Button>
+                                      </div>
+                                  ))}
+                                  {preparationIngredients.length === 0 && (
+                                      <div className="elevation-bordered rounded-lg border-dashed bg-card py-4 text-center text-sm text-muted-foreground">
+                                          Adicione ovo, leite, manteiga, água ou outros ingredientes do preparo.
+                                      </div>
+                                  )}
+                              </div>
+                          </div>
+
+                          <div className="elevation-bordered grid grid-cols-1 gap-3 rounded-lg bg-card p-3 text-xs md:grid-cols-2">
+                              <div>
+                                  <div className="font-semibold text-foreground">Memorial de cálculo</div>
+                                  <div className="mt-1 text-muted-foreground">
+                                      Massa antes do preparo: {formatWeight(preparationTotalBeforeHeat)} g. Perda: {formatWeight(preparationLoss)} g ({preparationLossPercent.toFixed(2).replace(".", ",")}%). Rendimento: {formatWeight(preparationYield)} g.
+                                  </div>
+                              </div>
+                              <div>
+                                  <div className="font-semibold text-foreground">Aplicação na tabela</div>
+                                  <div className="mt-1 text-muted-foreground">
+                                      Porção: {formatWeight(preparationPowderPortion)} g de pó. Coluna 100 g: produto pronto com ingredientes adicionados e rendimento final.
+                                  </div>
+                              </div>
+                          </div>
+                      </div>
+                  )}
+              </div>
+                </div>
+            </section>
+
+            <div className={cn("min-w-0", editorStep !== "label" && "hidden")}>
                 <Card className="overflow-hidden">
                     <CardHeader className="bg-card px-5 py-4">
                         <div className="flex items-start justify-between gap-3">
@@ -2951,8 +3056,8 @@ export function TableGenerator({
                                     <HelpTip>Mostra como a tabela ficará com os dados atuais. Use essa área para conferir antes de exportar ou salvar.</HelpTip>
                                 </CardTitle>
                             </div>
-                            <Badge variant={result ? "success" : "secondary"}>
-                                {result ? "Calculada" : "Sem dados"}
+                            <Badge variant={result && !exportBlocked ? "success" : "secondary"}>
+                                {result ? exportBlocked ? "Provisória" : "Calculada" : "Sem dados"}
                             </Badge>
                         </div>
                         <div className="space-y-2 pt-2">
@@ -2977,7 +3082,21 @@ export function TableGenerator({
                         </div>
                     </CardHeader>
                     <CardContent className="flex min-w-0 flex-col items-center gap-8 overflow-visible bg-muted/35 px-4 py-8">
-                        {energyIssues.length > 0 && <Alert variant="destructive"><AlertTitle>Valor energético precisa de revisão</AlertTitle><AlertDescription><p>Você pode salvar a tabela e revisar depois. A exportação fica disponível após a revisão.</p>{energyIssues.map((issue) => <p key={issue}>{issue}</p>)}</AlertDescription></Alert>}
+                        {exportBlocked && (
+                            <Alert variant="destructive">
+                                <AlertTitle>Pendências para exportar</AlertTitle>
+                                <AlertDescription className="flex flex-col items-start gap-2">
+                                    <p>Revise os dados antes de usar a tabela como rótulo. Você pode salvar o projeto e continuar depois.</p>
+                                    <Button type="button" variant="outline" size="sm" onClick={() => showEditorStep("formula")}>Revisar ingredientes</Button>
+                                    <details>
+                                        <summary className="cursor-pointer">Ver pendências de {energyIssues.length > 0 && totalSugarsIssues.length > 0 ? "energia e açúcares totais" : energyIssues.length > 0 ? "energia" : "açúcares totais"}</summary>
+                                        <ul className="mt-2 list-disc pl-5">
+                                            {[...new Set([...energyIssues, ...totalSugarsIssues])].map(issue => <li key={issue}>{issue}</li>)}
+                                        </ul>
+                                    </details>
+                                </AlertDescription>
+                            </Alert>
+                        )}
                         {result ? (
                             <>
                                 <div
@@ -2985,7 +3104,7 @@ export function TableGenerator({
                                     role="region"
                                     aria-label="Pré-visualização da tabela nutricional"
                                     tabIndex={0}
-                                    className="max-h-[50vh] w-full min-w-0 overflow-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                    className="w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                                 >
                                     <div
                                         className="flex w-full justify-center pb-2"
@@ -3008,6 +3127,7 @@ export function TableGenerator({
                                                 isSupplement={isSupplement}
                                                 fop={undefined}
                                                 previewType={previewTableType}
+                                                totalSugarsUnavailable={totalSugarsIssues.length > 0}
                                             />
                                         </div>
                                     </div>
@@ -3278,14 +3398,6 @@ export function TableGenerator({
                                     </Button>
                                 </div>
 
-                                <Button onClick={() => void handleSave()} disabled={saving} className="h-10 w-full">
-                                    {saving ? "Salvando..." : (
-                                        <>
-                                            <Save data-icon="inline-start" />
-                                            <span>Salvar projeto</span>
-                                        </>
-                                    )}
-                                </Button>
                             </div>
                         </div>
                     )}
@@ -3293,7 +3405,7 @@ export function TableGenerator({
             </div>
 
             {result && (
-                <div className="pointer-events-none absolute left-0 top-0 opacity-0 z-[-100] w-[1200px] overflow-hidden bg-white" aria-hidden>
+                <div className="pointer-events-none absolute right-full top-0 z-[-100] w-[1200px] overflow-hidden bg-white opacity-0" aria-hidden>
                     <div className="flex flex-col items-center gap-12 p-20 bg-white">
                         {imageExportTableTypes.map((tableType) => (
                             <div 
