@@ -37,6 +37,7 @@ export interface NutritionalLabelProps {
     };
     lupaStyle?: LupaStyleConfig;
     previewType?: string;
+    totalSugarsUnavailable?: boolean;
     id?: string;
 }
 
@@ -227,6 +228,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
     fop,
     lupaStyle,
     previewType = "VERT",
+    totalSugarsUnavailable = false,
     id = "nutrition-label-container",
 }) => {
     const vdr = VDR[popGroup] || VDR[POPULATION_GROUPS.ADULTS];
@@ -270,8 +272,8 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
         { 
             label: "Açúcares totais (g)", 
             nutrientKey: "sugarTotal" as NutrientKey,
-            per100: sugarTotalDisplay.per100,
-            portion: sugarTotalDisplay.portion,
+            per100: totalSugarsUnavailable ? "—" : sugarTotalDisplay.per100,
+            portion: totalSugarsUnavailable ? "—" : sugarTotalDisplay.portion,
             vdPortion: "", 
             vd100: "", 
             indentLevel: 1

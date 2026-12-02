@@ -1,4 +1,4 @@
-import type { IngredientDto } from "../../ingredients/domain/ingredient-dto";
+import { getCatalogTotalSugars, type IngredientDto } from "../../ingredients/domain/ingredient-dto";
 import { MICRO_KEYS, type MicronutrientKey } from "./micronutrients";
 import BigNumber from "bignumber.js";
 import { formatAnnexIvNutrientPair, roundMacro } from "./anvisa";
@@ -10,9 +10,40 @@ const NutritionDecimal = BigNumber.clone({ DECIMAL_PLACES: 400, ROUNDING_MODE: B
 export interface SelectedIngredient {
     ingredient: IngredientDto;
     energyCompositionOverride?: unknown;
+    totalSugarsOverride?: number;
     quantity: number; // g
     quantityExact?: string; // g, decimal serializável
     isAddedSugar: boolean;
+}
+
+export function getIngredientTotalSugars({ ingredient, totalSugarsOverride }: SelectedIngredient): number | null {
+    if (totalSugarsOverride !== undefined && isValidTotalSugarsOverride(ingredient, totalSugarsOverride)) return totalSugarsOverride;
+    return getCatalogTotalSugars(ingredient);
+}
+
+export function isValidTotalSugarsOverride(ingredient: Pick<IngredientDto, "carbs" | "sugarAdded">, value: number): boolean {
+    return Number.isFinite(value)
+        && value >= Math.max(0, ingredient.sugarAdded ?? 0)
+        && value <= Math.min(100, ingredient.carbs);
+}
+
+export function getTotalSugarsIssue(item: SelectedIngredient): string | null {
+    const { ingredient, totalSugarsOverride } = item;
+    if (totalSugarsOverride !== undefined && !isValidTotalSugarsOverride(ingredient, totalSugarsOverride)) {
+        return "Informe açúcares totais entre o teor de açúcares adicionados e o de carboidratos.";
+    }
+    if (ingredient.carbs > 0 && getIngredientTotalSugars(item) === null) {
+        return "Informe os açúcares totais da ficha técnica para liberar a exportação.";
+    }
+    return null;
+}
+
+export function getTotalSugarsIssues(ingredients: SelectedIngredient[]): string[] {
+    return [...new Set(ingredients.flatMap(item => {
+        if (item.quantity <= 0) return [];
+        const issue = getTotalSugarsIssue(item);
+        return issue ? [item.ingredient.name + ": " + issue] : [];
+    }))];
 }
 
 export type EnergyConstituentInput = {
@@ -468,9 +499,9 @@ function aggregateRecipe(ingredients: SelectedIngredient[], portionSize: number,
         for (const key of ["carbs", "protein", "fatTotal", "fatSat", "fatTrans", "fiber", "sodium", ...MICRO_KEYS] as const) {
             add(key, source[key] || 0);
         }
-        const totalSugar = source.sugarTotal || 0;
-        const addedSugar = item.isAddedSugar ? (source.sugarTotal || source.carbs || 0) : (source.sugarAdded || 0);
-        add("sugarTotal", Math.max(totalSugar, addedSugar));
+        const totalSugar = getIngredientTotalSugars(item);
+        const addedSugar = item.isAddedSugar ? (totalSugar ?? source.carbs ?? 0) : (source.sugarAdded ?? 0);
+        add("sugarTotal", Math.max(totalSugar ?? 0, addedSugar));
         add("sugarAdded", addedSugar);
         const custom = source.customNutrients as Record<string, { value: number; unit: string }> | null;
         const addCustom = (key: string, data: { value: number; unit: string }) => {

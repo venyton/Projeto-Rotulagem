@@ -81,6 +81,7 @@ export function IngredientSelector({ onSelect }: { onSelect: (ing: IngredientDto
                 <Button
                     variant="outline"
                     role="combobox"
+                    aria-label="Buscar ingrediente"
                     aria-expanded={open}
                     className="h-12 w-full justify-between gap-2 rounded-lg border-border/70 bg-input-background px-3 text-sm hover:bg-accent/40"
                 >

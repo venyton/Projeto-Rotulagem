@@ -154,7 +154,7 @@ async function main() {
                 sodium,
                 fatSat: fats.sat,
                 fatTrans: fats.trans,
-                sugarTotal: 0,
+                sugarTotal: null,
                 origin: 'TACO'
             }
         });

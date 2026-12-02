@@ -9,21 +9,7 @@ import {
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Search } from "lucide-react"
-
-type Ingredient = {
-    name: string;
-    energy: number;
-    protein: number;
-    carbs: number;
-    fatTotal: number;
-    fatSat: number;
-    fatTrans: number;
-    fiber: number;
-    sodium: number;
-    sugarTotal: number | null;
-    sugarAdded: number | null;
-    [key: string]: unknown;
-}
+import type { IngredientDto } from "@/features/ingredients/domain/ingredient-dto"
 
 const MICRONUTRIENTS = [
     { name: "fatMono", label: "Gord. Mono (g)" },
@@ -59,23 +45,24 @@ const MICRONUTRIENTS = [
     { name: "pantothenicAcid", label: "Ác. Pantot. B5 (mg)" },
     { name: "vitaminB12", label: "Vit. B12 (µg)" },
     { name: "choline", label: "Colina (mg)" },
-];
+] as const satisfies readonly { name: keyof IngredientDto; label: string }[];
 
-export function InspectIngredientDialog({ ingredient }: { ingredient: Ingredient }) {
+export function InspectIngredientDialog({ ingredient }: { ingredient: IngredientDto }) {
+    const name = ingredient.name.replace(/^\[Meu\]\s*/, "");
     // Check if ingredient has any micronutrients (values > 0)
     const hasMicros = MICRONUTRIENTS.some((m) => Number(ingredient[m.name] ?? 0) > 0);
 
     return (
         <Dialog>
             <DialogTrigger asChild>
-                <Button variant="ghost" size="icon" title="Inspecionar" aria-label="Inspecionar ingrediente">
-                    <Search className="h-4 w-4" aria-hidden="true" />
+                <Button type="button" variant="outline" size="icon" title="Ver dados nutricionais" aria-label={`Ver dados nutricionais de ${name}`}>
+                    <Search aria-hidden="true" />
                 </Button>
             </DialogTrigger>
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle>{ingredient.name.replace(/^\[Meu\]\s*/, '')}</DialogTitle>
-                    <DialogDescription>Detalhes nutricionais (por 100g)</DialogDescription>
+                    <DialogTitle>{name}</DialogTitle>
+                    <DialogDescription>Dados nutricionais por 100 g{ingredient.origin && !["CUSTOM", "snapshot"].includes(ingredient.origin) ? ` · ${ingredient.origin}` : ""}</DialogDescription>
                 </DialogHeader>
                 <div className="mt-4 grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
                     <div className="flex flex-col rounded-lg border border-border/70 bg-muted/[0.22] p-2">
@@ -88,11 +75,11 @@ export function InspectIngredientDialog({ ingredient }: { ingredient: Ingredient
                     </div>
                     <div className="flex flex-col rounded-lg border border-border/70 bg-muted/[0.22] p-2">
                         <span className="text-muted-foreground text-xs">Açúcares Totais</span>
-                        <span className="font-semibold">{ingredient.sugarTotal || 0} g</span>
+                        <span className="font-semibold">{ingredient.sugarTotal === null ? "Não informado" : `${ingredient.sugarTotal} g`}</span>
                     </div>
                     <div className="flex flex-col rounded-lg border border-primary/25 bg-primary/10 p-2">
                         <span className="text-xs font-medium text-primary">Açúcares Adicionados</span>
-                        <span className="font-bold text-primary">{ingredient.sugarAdded || 0} g</span>
+                        <span className="font-bold text-primary">{ingredient.sugarAdded === null ? "Não informado" : `${ingredient.sugarAdded} g`}</span>
                     </div>
                     <div className="flex flex-col rounded-lg border border-border/70 bg-muted/[0.22] p-2">
                         <span className="text-muted-foreground text-xs">Proteínas</span>

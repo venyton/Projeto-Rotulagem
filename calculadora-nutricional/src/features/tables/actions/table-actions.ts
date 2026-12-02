@@ -3,7 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { SelectedIngredient } from "@/features/tables/domain/nutrients";
+import { getIngredientTotalSugars, isValidTotalSugarsOverride, type SelectedIngredient } from "@/features/tables/domain/nutrients";
 import { POPULATION_GROUPS, PopGroup } from "@/features/tables/domain/constants";
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
@@ -30,6 +30,7 @@ import { toSnapshotIngredient } from "@/features/tables/services/authoritative-e
 const ingredientSelectionSchema = z.object({
     ingredient: z.object({ id: safeResourceIdSchema }),
     energyCompositionOverride: energyCompositionSchema.optional(),
+    totalSugarsOverride: z.number().finite().min(0).max(100).optional(),
     quantity: z.number().finite().positive().max(10_000_000),
     quantityExact: z.string().max(90).regex(/^\d+(?:\.\d{1,80})?$/).optional(),
     isAddedSugar: z.boolean(),
@@ -80,7 +81,7 @@ function toTrustedIngredientSnapshot(ingredient: SelectedIngredient["ingredient"
         fatTrans: ingredient.fatTrans || 0,
         fiber: ingredient.fiber || 0,
         sodium: ingredient.sodium || 0,
-        sugarTotal: ingredient.sugarTotal || 0,
+        sugarTotal: ingredient.sugarTotal,
         sugarAdded: typeof source.sugarAdded === "number" && Number.isFinite(source.sugarAdded) ? source.sugarAdded : 0,
         customNutrients: readCustomNutrientsSnapshot(ingredient),
         energyComposition: ingredient.energyComposition ?? undefined,
@@ -225,6 +226,12 @@ export async function saveTable(data: {
         if (missingRecipe >= 0) {
             return { error: `O ingrediente da linha ${missingRecipe + 1} da receita está indisponível. Remova-o ou selecione-o novamente.` };
         }
+        const recipeWithInvalidSugars = safeData.ingredients.find(({ ingredient, totalSugarsOverride }) =>
+            totalSugarsOverride !== undefined && !isValidTotalSugarsOverride(ingredientsById.get(ingredient.id)!, totalSugarsOverride),
+        );
+        if (recipeWithInvalidSugars) {
+            return { error: "Revise os açúcares totais dos ingredientes da formulação." };
+        }
 
         // Preparos de tabelas antigas podem conter o ID original do catálogo.
         // Use a cópia persistida desta tabela quando a origem estiver indisponível.
@@ -234,6 +241,11 @@ export async function saveTable(data: {
         const missingPreparation = trustedPreparation.findIndex(source => !source);
         if (missingPreparation >= 0) {
             return { error: `O ingrediente da linha ${missingPreparation + 1} do preparo está indisponível. Remova-o ou selecione-o novamente.` };
+        }
+        if (preparationIngredients.some(({ totalSugarsOverride }, index) =>
+            totalSugarsOverride !== undefined && !isValidTotalSugarsOverride(trustedPreparation[index]!, totalSugarsOverride),
+        )) {
+            return { error: "Revise os açúcares totais dos ingredientes do preparo." };
         }
         const usedPreparationIds = new Set<string>();
         const trustedPreparationIngredients = preparationIngredients.map((item, index) => {
@@ -245,6 +257,8 @@ export async function saveTable(data: {
                 ingredient: {
                     ...toTrustedIngredientSnapshot(source),
                     id,
+                    origin: source.origin === "TACO" ? "snapshot" : (source.origin ?? "snapshot"),
+                    sugarTotal: getIngredientTotalSugars({ ...item, ingredient: source }),
                     energyComposition: item.energyCompositionOverride ?? source.energyComposition ?? undefined,
                 },
                 quantity: item.quantity,
@@ -330,7 +344,7 @@ export async function saveTable(data: {
                 fatTrans: trustedIngredient.fatTrans || 0,
                 fiber: trustedIngredient.fiber || 0,
                 sodium: trustedIngredient.sodium || 0,
-                sugarTotal: trustedIngredient.sugarTotal || 0,
+                sugarTotal: getIngredientTotalSugars({ ...i, ingredient: trustedIngredient }),
                 sugarAdded: ingredient.sugarAdded || 0,
                 customNutrients,
                 energyComposition: (i.energyCompositionOverride ?? trustedIngredient.energyComposition ?? undefined) as Prisma.InputJsonValue | undefined,

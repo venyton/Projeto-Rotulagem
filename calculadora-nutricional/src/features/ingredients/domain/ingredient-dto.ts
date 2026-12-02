@@ -62,6 +62,12 @@ export type CustomIngredientListDto = IngredientDto & {
     allergensText: string | null;
 };
 
+/** The legacy TACO import used zero when this nutrient was unavailable. */
+export function getCatalogTotalSugars(ingredient: Pick<IngredientDto, "origin" | "carbs" | "sugarTotal">): number | null {
+    if (ingredient.origin === "TACO" && ingredient.carbs > 0 && ingredient.sugarTotal === 0) return null;
+    return ingredient.sugarTotal ?? null;
+}
+
 const INGREDIENT_DTO_FIELDS = [
     "id", "name", "searchName", "energy", "carbs", "protein", "fatTotal", "fatSat", "fatTrans",
     "fiber", "sodium", "sugarTotal", "sugarAdded", "origin", "fatMono", "fatPoly", "omega6", "omega3",
@@ -72,5 +78,6 @@ const INGREDIENT_DTO_FIELDS = [
 ] as const satisfies readonly (keyof IngredientDto)[];
 
 export function pickIngredientDto(source: IngredientDto): IngredientDto {
-    return Object.fromEntries(INGREDIENT_DTO_FIELDS.map((field) => [field, source[field]])) as IngredientDto;
+    const dto = Object.fromEntries(INGREDIENT_DTO_FIELDS.map((field) => [field, source[field]])) as IngredientDto;
+    return { ...dto, sugarTotal: getCatalogTotalSugars(source) };
 }
