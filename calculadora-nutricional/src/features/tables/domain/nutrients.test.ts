@@ -8,6 +8,8 @@ import {
   normalizeManualMicronutrients,
   getEnergyCalculationIssues,
   getReviewedEnergyIssues,
+  getIngredientTotalSugars,
+  getTotalSugarsIssues,
   type SelectedIngredient,
 } from "./nutrients";
 
@@ -48,6 +50,26 @@ test("calculateRecipe marks added sugar from the selected ingredient", () => {
 
   assert.equal(result.per100g.sugarTotal, 12);
   assert.equal(result.per100g.sugarAdded, 12);
+});
+
+test("preserva o zero declarado e sinaliza o zero legado da TACO como ausente", () => {
+  const legacy = { ingredient: ingredient({ origin: "TACO", sugarTotal: 0 }), quantity: 20, isAddedSugar: false };
+  assert.equal(getIngredientTotalSugars(legacy), null);
+  assert.equal(getTotalSugarsIssues([legacy]).length, 1);
+  assert.equal(getTotalSugarsIssues([{ ...legacy, totalSugarsOverride: 0 }]).length, 0);
+  const knownZero = { ...legacy, ingredient: ingredient({ origin: "CUSTOM", sugarTotal: 0 }), isAddedSugar: true };
+  assert.equal(calculateRecipe([knownZero], 100).per100g.sugarAdded, 0);
+});
+
+test("contabiliza açúcar natural confirmado sem aumentar os açúcares adicionados", () => {
+  const selection = { ingredient: ingredient({ origin: "TACO", carbs: 50, sugarTotal: 0 }), quantity: 20, totalSugarsOverride: 40, isAddedSugar: false };
+  const recipe = [selection, { ingredient: ingredient({ carbs: 0, sugarTotal: 0 }), quantity: 80, isAddedSugar: false }];
+  const result = calculateRecipe(recipe, 60);
+  assert.equal(getTotalSugarsIssues(recipe).length, 0);
+  assert.equal(result.per100g.sugarTotal, 8);
+  assert.equal(result.perPortion.sugarTotal, 4.8);
+  assert.equal(result.per100g.sugarAdded, 0);
+  assert.equal(getTotalSugarsIssues([{ ...selection, totalSugarsOverride: 51 }]).length, 1);
 });
 
 test("calculateRecipe ignores non-positive ingredient quantities", () => {

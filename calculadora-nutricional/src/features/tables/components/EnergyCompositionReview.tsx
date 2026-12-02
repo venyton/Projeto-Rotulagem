@@ -3,15 +3,23 @@
 import { useId } from "react";
 import { ENERGY_COMPONENT_LABELS, ENERGY_COMPONENT_NAMES, energyCompositionSchema, type EnergyComposition } from "@/features/tables/domain/energy-composition";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Badge } from "@/components/ui/badge";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Input } from "@/components/ui/input";
 
-export function EnergyCompositionReview({ value, onChange }: { value: unknown; onChange: (value: EnergyComposition) => void }) {
+export function EnergyCompositionReview({ value, issues, onChange }: { value: unknown; issues: string[]; onChange: (value: EnergyComposition) => void }) {
   const id = useId();
   const parsed = energyCompositionSchema.safeParse(value);
   const current: EnergyComposition = parsed.success ? parsed.data : { status: "unknown" };
-  return <details className="mt-2">
-    <summary className="cursor-pointer text-sm">Revisar composição energética: {current.status === "unknown" ? "não informada" : current.status === "absent" ? "não contém" : current.complete ? "informada" : "incompleta"}</summary>
+  return <div className="mt-2">
+    {issues.length > 0 && <p className="text-sm text-destructive">{issues[0]}</p>}
+    <details>
+    <summary className="cursor-pointer text-sm">
+      Composição energética {issues.length > 0 ? <Badge variant="outline">Revisão pendente</Badge> : null}
+    </summary>
+    {issues.length > 1 && <ul className="mt-2 list-disc pl-5 text-sm text-destructive">
+      {issues.slice(1).map(issue => <li key={issue}>{issue}</li>)}
+    </ul>}
     <FieldGroup className="mt-3">
       <Field><FieldLabel htmlFor={`${id}-status`}>Componentes com fator energético específico</FieldLabel>
         <NativeSelect id={`${id}-status`} value={current.status} onChange={e => {
@@ -30,5 +38,6 @@ export function EnergyCompositionReview({ value, onChange }: { value: unknown; o
         <Field><label className="flex items-center gap-2"><input type="checkbox" checked={current.complete} onChange={e => onChange({ ...current, complete: e.target.checked })} /> Confirmei todos os componentes e quantidades</label></Field>
       </>}
     </FieldGroup>
-  </details>;
+    </details>
+  </div>;
 }

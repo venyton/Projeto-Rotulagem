@@ -169,7 +169,7 @@ async function main() {
             fatTrans: fats.trans,
             fiber,
             sodium,
-            sugarTotal: 0,
+            sugarTotal: null,
             origin: 'TACO'
         });
     }

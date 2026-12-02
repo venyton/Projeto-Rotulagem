@@ -11,6 +11,7 @@ import {
   calculateRecipe,
   getEnergyCalculationIssues,
   getReviewedEnergyIssues,
+  getTotalSugarsIssues,
   isEnergyConstituent,
   type EnergyConstituentInput,
   type SelectedIngredient,
@@ -76,7 +77,7 @@ export function toSnapshotIngredient(source: UnknownRecord, fallbackId: string):
     fatTrans: number("fatTrans"),
     fiber: number("fiber"),
     sodium: number("sodium"),
-    sugarTotal: number("sugarTotal"),
+    sugarTotal: typeof source.sugarTotal === "number" && Number.isFinite(source.sugarTotal) ? number("sugarTotal") : null,
     sugarAdded: number("sugarAdded"),
     customNutrients: readCustomNutrients(source.customNutrients),
     energyComposition: source.energyComposition,
@@ -198,6 +199,8 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
     ...(historical.accepted.some(({ name }) => isEnergyConstituent(name)) ? ["Revise os componentes energéticos antigos antes de exportar."] : []),
   ];
   if (energyIssues.length) return { ok: false, error: `Não foi possível determinar o valor energético: ${energyIssues.join(" ")}` } as const;
+  const totalSugarsIssues = getTotalSugarsIssues(calculationIngredients);
+  if (totalSugarsIssues.length) return { ok: false, error: `Não foi possível determinar os açúcares totais: ${totalSugarsIssues.join(" ")}` } as const;
   const calculated = usePreparation
     ? calculatePreparedProduct({
         powderIngredients: ingredients,
