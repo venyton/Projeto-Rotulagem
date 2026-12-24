@@ -336,7 +336,7 @@ export function DashboardShell({
                                 </BreadcrumbItem>
                             </BreadcrumbList>
                         </Breadcrumb>
-                        {hasTables ? (
+                        {hasTables && pathname !== "/dashboard/tables" ? (
                             <Button asChild size="sm" className="hidden md:inline-flex">
                                 <Link href="/dashboard/new">
                                     <Plus data-icon="inline-start" />
