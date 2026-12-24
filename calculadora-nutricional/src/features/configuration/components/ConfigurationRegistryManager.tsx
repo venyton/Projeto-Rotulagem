@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
@@ -223,7 +223,7 @@ export function ConfigurationRegistryManager({ definitions, canManage = true, ca
             <h2 id={`configuration-category-${category}`} className="text-xl font-semibold tracking-tight">{CATEGORY_LABELS[category] ?? category}</h2>
             <Badge variant="secondary">{categoryDefinitions.length} itens</Badge>
           </div>
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <ul className="divide-y rounded-lg border bg-card">
             {categoryDefinitions.map((definition) => {
               const key = `${selectedScopeKey}:${definition.key}`;
               const billingIntegration = definition.key === "business.billing.environment"
@@ -233,18 +233,18 @@ export function ConfigurationRegistryManager({ definitions, canManage = true, ca
               const value = drafts[key] ?? displayValue(definition, baseValue);
               const hasOverride = definition.values.some((item) => item.scopeKey === selectedScopeKey);
               return (
-                <Card key={definition.key}>
-                  <CardHeader>
+                <li key={definition.key} className="grid min-w-0 gap-3 p-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                  <div className="flex min-w-0 flex-col gap-2">
                     <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
                       <div className="min-w-0">
-                        <CardTitle>{definition.label}</CardTitle>
+                        <h3 className="type-heading-xxsmall">{definition.label}</h3>
                         <CardDescription className="mt-1 font-mono text-xs [overflow-wrap:anywhere]">{definition.key}</CardDescription>
                       </div>
                       <Badge variant={hasOverride ? "default" : "outline"}>{hasOverride ? "Valor salvo neste escopo" : selectedScopeKey === "GLOBAL" ? "Padrão do sistema" : "Sem substituição neste escopo"}</Badge>
                     </div>
                     {definition.description ? <p className="text-sm text-muted-foreground">{definition.description}</p> : null}
-                  </CardHeader>
-                  <CardContent>
+                  </div>
+                  <div className="min-w-0">
                     <Field>
                       <FieldLabel htmlFor={`configuration-${definition.key}`}>Valor · {VALUE_TYPE_LABELS[definition.valueType]}</FieldLabel>
                       <FieldContent>
@@ -273,19 +273,19 @@ export function ConfigurationRegistryManager({ definitions, canManage = true, ca
                         </FieldDescription>
                       </FieldContent>
                     </Field>
-                  </CardContent>
-                  <CardFooter className="flex-col gap-2 border-t sm:flex-row sm:flex-wrap sm:justify-end">
+                  </div>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end xl:col-start-2">
                     <Button type="button" variant="outline" size="sm" className="h-auto w-full min-h-8 whitespace-normal sm:w-auto" onClick={() => reset(definition)} disabled={!definition.editable || !canEdit || pending || !hasOverride}>
                       <RotateCcw data-icon="inline-start" />Remover valor deste escopo
                     </Button>
                     <Button type="button" size="sm" className="w-full sm:w-auto" onClick={() => save(definition)} disabled={!definition.editable || !canEdit || pending || !scopeReady || (definition.sensitive && !String(drafts[key] ?? "").trim())}>
                       {pending ? <LoaderCircle className="animate-spin" data-icon="inline-start" /> : <Save data-icon="inline-start" />}Salvar neste escopo
                     </Button>
-                  </CardFooter>
-                </Card>
+                  </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </section>
       ))}
     </div>

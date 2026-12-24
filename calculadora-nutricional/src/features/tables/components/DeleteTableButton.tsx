@@ -43,7 +43,7 @@ export function DeleteTableButton({ tableId, title }: { tableId: string; title: 
     return (
         <AlertDialog open={open} onOpenChange={setOpen}>
             <AlertDialogTrigger asChild>
-                <Button type="button" size="sm" variant="destructive" className="w-full">
+                <Button type="button" size="sm" variant="ghost" aria-label={`Excluir ${title}`}>
                     <Trash2 data-icon="inline-start" />Excluir
                 </Button>
             </AlertDialogTrigger>

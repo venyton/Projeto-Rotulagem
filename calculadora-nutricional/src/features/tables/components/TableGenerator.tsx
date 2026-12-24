@@ -158,7 +158,6 @@ const EDITOR_STEPS = [
     { id: "product", label: "Dados do produto" },
     { id: "formula", label: "Ingredientes" },
     { id: "label", label: "Tabela nutricional" },
-    { id: "export", label: "Documentos e exportação" },
 ] as const;
 type EditorStep = (typeof EDITOR_STEPS)[number]["id"];
 
@@ -767,9 +766,6 @@ export function TableGenerator({
         [selectedTableTypes, previewTableType]
     );
     const selectedImageTableCount = selectedTableTypes.length > 0 ? selectedTableTypes.length : 1;
-    const previewViewportRef = React.useRef<HTMLDivElement>(null);
-    const previewContentRef = React.useRef<HTMLDivElement>(null);
-    const [previewScale, setPreviewScale] = useState(1);
     const isExactHundredPortion = Math.abs(Number(portionSize) - 100) < 0.001;
     const availableTableOptionValues = React.useMemo(
         () => getAvailableExportSheetTypes(isSupplement, portionSize),
@@ -798,49 +794,6 @@ export function TableGenerator({
             return next.length === prev.length ? prev : next;
         });
     }, [availableTableOptionValues, previewTableOptions, previewTableType]);
-
-    useEffect(() => {
-        if (editorStep !== "label" || !result) return;
-
-        const viewport = previewViewportRef.current;
-        const content = previewContentRef.current;
-        if (!viewport || !content) return;
-
-        let rafId = 0;
-        const updatePreviewSize = () => {
-            cancelAnimationFrame(rafId);
-            rafId = requestAnimationFrame(() => {
-                const availableWidth = viewport.clientWidth;
-                const contentWidth = Math.max(content.scrollWidth, content.offsetWidth);
-                if (availableWidth <= 0 || contentWidth <= 0) return;
-
-                const nextScale = Math.min(1, availableWidth / contentWidth);
-                const roundedScale = Math.floor(nextScale * 10000) / 10000;
-
-                setPreviewScale((current) => (Math.abs(current - roundedScale) > 0.0001 ? roundedScale : current));
-            });
-        };
-
-        updatePreviewSize();
-        const resizeObserver = new ResizeObserver(updatePreviewSize);
-        resizeObserver.observe(viewport);
-        window.addEventListener("resize", updatePreviewSize);
-
-        return () => {
-            cancelAnimationFrame(rafId);
-            resizeObserver.disconnect();
-            window.removeEventListener("resize", updatePreviewSize);
-        };
-    }, [
-        editorStep,
-        householdMeasure,
-        popGroup,
-        portionSize,
-        previewTableType,
-        result,
-        selectedNutrients,
-        servingsPerPackage,
-    ]);
 
     const handleGroupChange = (group: string) => {
         setSelectedGroup(group);
@@ -1948,7 +1901,7 @@ export function TableGenerator({
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0">
                         <p className={PANEL_EYEBROW_CLASS}>Editor de tabela nutricional</p>
-                        <p className="mt-1 line-clamp-2 break-words text-xl font-semibold text-foreground [overflow-wrap:anywhere] lg:truncate">
+                        <p className="mt-1 line-clamp-2 break-words table-editor-heading text-foreground [overflow-wrap:anywhere] lg:truncate">
                             {title.trim() || "Nova tabela nutricional"}
                         </p>
                     </div>
@@ -2004,7 +1957,7 @@ export function TableGenerator({
                     {saving ? "Salvando..." : "Salvar projeto"}
                 </Button>
             </nav>
-            <h2 id="editor-step-heading" ref={stepHeadingRef} tabIndex={-1} className="scroll-m-4 text-lg font-semibold">
+            <h2 id="editor-step-heading" ref={stepHeadingRef} tabIndex={-1} className="table-editor-heading scroll-m-4">
                 {EDITOR_STEPS.find(step => step.id === editorStep)?.label}
             </h2>
 
@@ -2149,12 +2102,12 @@ export function TableGenerator({
                                 />
                             </div>
                             <div className="flex min-w-0 flex-col gap-2">
-                                <Label className="inline-flex items-center gap-1.5">
-                                    Medida Caseira
+                                <div className="flex items-center gap-1">
+                                    <Label htmlFor="product-household-measure">Medida Caseira</Label>
                                     <HelpTip>Forma simples de explicar a porção para o consumidor, como colher, fatia, unidade ou copo.</HelpTip>
-                                </Label>
+                                </div>
                                 <Select value={householdMeasureCode} onValueChange={handleHouseholdMeasureCodeChange}>
-                                    <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                    <SelectTrigger id="product-household-measure" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                         <SelectValue placeholder="Selecione a medida caseira" />
                                     </SelectTrigger>
                                     <SelectContent
@@ -2287,15 +2240,15 @@ export function TableGenerator({
                                 </div>
                             </div>
                             <div className="space-y-2">
-                                <Label className="inline-flex items-center gap-1.5">
-                                    Porções por embalagem (declaração)
+                                <div className="flex items-center gap-1">
+                                    <Label htmlFor="product-servings-mode">Porções por embalagem (declaração)</Label>
                                     <HelpTip>Texto que aparece no rótulo. No automático, divide o conteúdo total pela porção. No manual, você pode escrever como o cliente quer declarar.</HelpTip>
-                                </Label>
+                                </div>
                                 <Select
                                     value={servingsDeclarationMode}
                                     onValueChange={(value) => setServingsDeclarationMode(value as ServingsDeclarationMode)}
                                 >
-                                    <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                    <SelectTrigger id="product-servings-mode" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -2340,12 +2293,12 @@ export function TableGenerator({
 
                             <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
                                 <div className="flex min-w-0 flex-col gap-2">
-                                    <Label className="inline-flex items-center gap-1.5">
-                                        Categoria regulatória
+                                    <div className="flex items-center gap-1">
+                                        <Label htmlFor="product-regulatory-category">Categoria regulatória</Label>
                                         <HelpTip>Define se o produto é alimento geral, suplemento ou outra categoria com regra própria de rotulagem.</HelpTip>
-                                    </Label>
+                                    </div>
                                     <Select value={regulatoryCategory} onValueChange={handleRegulatoryCategoryChange}>
-                                        <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                        <SelectTrigger id="product-regulatory-category" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -2361,12 +2314,12 @@ export function TableGenerator({
                                 </div>
 
                                 <div className="flex min-w-0 flex-col gap-2">
-                                    <Label className="inline-flex items-center gap-1.5">
-                                        Exceção à rotulagem frontal
+                                    <div className="flex items-center gap-1">
+                                        <Label htmlFor="product-compliance-profile">Exceção à rotulagem frontal</Label>
                                         <HelpTip>Use para casos especiais, como sal iodado, farinha enriquecida ou produtos que não devem exibir lupa frontal.</HelpTip>
-                                    </Label>
+                                    </div>
                                     <Select value={complianceProfile} onValueChange={(value) => setComplianceProfile(value as ComplianceProfile)}>
-                                        <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                        <SelectTrigger id="product-compliance-profile" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -2382,12 +2335,12 @@ export function TableGenerator({
                                 </div>
 
                                 <div className="flex min-w-0 flex-col gap-2">
-                                    <Label className="inline-flex items-center gap-1.5">
-                                        Base de cálculo da lupa
+                                    <div className="flex items-center gap-1">
+                                        <Label htmlFor="product-fop-reference">Base de cálculo da lupa</Label>
                                         <HelpTip>Normalmente é o produto como vendido. Use pronto para consumo quando a regra exigir avaliação após preparo.</HelpTip>
-                                    </Label>
+                                    </div>
                                     <Select value={fopReferenceMode} onValueChange={(value) => setFopReferenceMode(value as FopReferenceMode)}>
-                                        <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                        <SelectTrigger id="product-fop-reference" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                             <SelectValue />
                                         </SelectTrigger>
                                         <SelectContent>
@@ -2733,7 +2686,7 @@ export function TableGenerator({
                             {vdrSectionOpen && (
                             <div className="space-y-3 p-4">
                             <Select value={regulatoryScenario} onValueChange={handleRegulatoryScenarioChange}>
-                                <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                <SelectTrigger id="product-regulatory-basis" aria-label="Base regulatória" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                     <SelectValue placeholder="Selecione a base regulatória" />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -2749,7 +2702,7 @@ export function TableGenerator({
                                     value={normalizePopulationGroupForScenario("specific", popGroup)}
                                     onValueChange={(v) => setPopGroup(v as PopGroup)}
                                 >
-                                <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                <SelectTrigger id="product-population-group" aria-label="Grupo populacional" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                     <SelectValue
                                         placeholder="Selecione o grupo populacional"
                                         className="block max-w-[calc(100%-1.5rem)] whitespace-normal text-left leading-relaxed"
@@ -3254,8 +3207,20 @@ export function TableGenerator({
                 </div>
             </section>
 
-            <div className={cn("min-w-0", editorStep !== "label" && "hidden")}>
-                <Card className="overflow-hidden">
+            <div className={cn("grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,29rem)]", editorStep !== "label" && "hidden")}>
+                {exportBlocked && (
+                    <Alert variant="destructive" className="xl:col-span-2">
+                        <AlertTitle>Prévia provisória</AlertTitle>
+                        <AlertDescription className="flex flex-col items-start gap-2">
+                            <p>Revise estas pendências antes de usar ou baixar a tabela.</p>
+                            <ul className="list-disc pl-5">
+                                {exportIssues.map(issue => <li key={issue}>{issue}</li>)}
+                            </ul>
+                            <Button type="button" variant="outline" size="sm" onClick={() => showEditorStep("formula")}>Revisar ingredientes</Button>
+                        </AlertDescription>
+                    </Alert>
+                )}
+                <Card className="min-w-0 overflow-hidden">
                     <CardHeader className="bg-card px-5 py-4">
                         <div className="flex items-start justify-between gap-3">
                             <div>
@@ -3270,12 +3235,12 @@ export function TableGenerator({
                             </Badge>
                         </div>
                         <div className="space-y-2 pt-2">
-                            <Label className="inline-flex items-center gap-1.5">
-                                Modelo Oficial Pré-selecionado para Exportação
+                            <div className="flex items-center gap-1">
+                                <Label htmlFor="label-export-model">Modelo da tabela</Label>
                                 <HelpTip>Escolhe o modelo de tabela usado na prévia e já sincroniza a seleção do exportador de Excel.</HelpTip>
-                            </Label>
+                            </div>
                                 <Select value={previewTableType} onValueChange={handlePreviewTypeChange}>
-                                    <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
+                                    <SelectTrigger id="label-export-model" className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
                                         <SelectValue placeholder="Selecione o modelo" />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -3291,40 +3256,16 @@ export function TableGenerator({
                         </div>
                     </CardHeader>
                     <CardContent className="flex min-w-0 flex-col items-center gap-8 overflow-visible bg-muted/35 px-4 py-8">
-                        {exportBlocked && (
-                            <Alert variant="destructive">
-                                <AlertTitle>Pendências para exportar</AlertTitle>
-                                <AlertDescription className="flex flex-col items-start gap-2">
-                                    <p>Revise os dados antes de usar a tabela como rótulo. Você pode salvar o projeto e continuar depois.</p>
-                                    <Button type="button" variant="outline" size="sm" onClick={() => showEditorStep("formula")}>Revisar ingredientes</Button>
-                                    <details>
-                                        <summary className="cursor-pointer">Ver pendências de {energyIssues.length > 0 && totalSugarsIssues.length > 0 ? "energia e açúcares totais" : energyIssues.length > 0 ? "energia" : "açúcares totais"}</summary>
-                                        <ul className="mt-2 list-disc pl-5">
-                                            {exportIssues.map(issue => <li key={issue}>{issue}</li>)}
-                                        </ul>
-                                    </details>
-                                </AlertDescription>
-                            </Alert>
-                        )}
                         {result ? (
                             <>
                                 <div
-                                    ref={previewViewportRef}
                                     role="region"
                                     aria-label="Pré-visualização da tabela nutricional"
                                     tabIndex={0}
-                                    className="w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                    className="w-full min-w-0 overflow-x-auto p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                                 >
-                                    <div
-                                        className="flex w-full justify-center pb-2"
-                                    >
-                                        <div
-                                            ref={previewContentRef}
-                                            className="origin-top"
-                                            style={{ transform: `scale(${previewScale})`, transformOrigin: "top center" }}
-                                        >
-                                            {renderPreviewLabel("nutrition-label-container")}
-                                        </div>
+                                    <div className="flex w-max min-w-full justify-center">
+                                        {renderPreviewLabel("nutrition-label-container")}
                                     </div>
                                 </div>
                                 {mandatoryStatements.length > 0 && (
@@ -3360,24 +3301,20 @@ export function TableGenerator({
                         </div>
                     )}
 
-                    {result && (canExport || !shouldShowFopSeal) && (
+                    {result && !shouldShowFopSeal && (
                         <CardFooter className="flex flex-wrap justify-end gap-2 pt-4">
-                            {!shouldShowFopSeal && (
-                                <Button type="button" variant="outline" onClick={handleOpenLupaEditor} disabled={saving}>
-                                    {saving ? "Salvando..." : tableId ? "Simular lupa" : "Salvar e simular lupa"}
-                                </Button>
-                            )}
-                            {canExport && (
-                                <Button type="button" onClick={() => showEditorStep("export")}>Ir para documentos e exportação</Button>
-                            )}
+                            <Button type="button" variant="outline" onClick={handleOpenLupaEditor} disabled={saving}>
+                                {saving ? "Salvando..." : tableId ? "Simular lupa" : "Salvar e simular lupa"}
+                            </Button>
                         </CardFooter>
                     )}
                 </Card>
-            </div>
-
-            {editorStep === "export" && (
-                <Card role="region" aria-labelledby="editor-step-heading">
-                    <CardContent className="flex flex-col gap-4 p-4 sm:p-5">
+                {editorStep === "label" && (
+                <Card role="region" aria-labelledby="table-download-heading" className="min-w-0">
+                    <CardHeader className="px-4 sm:px-5">
+                        <h3 id="table-download-heading" className="type-heading-xxsmall">Baixar arquivos</h3>
+                    </CardHeader>
+                    <CardContent className="flex flex-col gap-4 px-4 sm:px-5">
                         {!canExport && (
                             <Alert>
                                 <AlertTitle>Exportação indisponível</AlertTitle>
@@ -3399,17 +3336,6 @@ export function TableGenerator({
                                 )}
                             </Empty>
                         )}
-                        {canShowExportActions && exportBlocked && (
-                            <Alert variant="destructive">
-                                <AlertTitle>Pendências para exportar</AlertTitle>
-                                <AlertDescription className="flex flex-col items-start gap-2">
-                                    <ul className="list-disc pl-5">
-                                        {exportIssues.map(issue => <li key={issue}>{issue}</li>)}
-                                    </ul>
-                                    <Button type="button" variant="outline" size="sm" onClick={() => showEditorStep("formula")}>Revisar ingredientes</Button>
-                                </AlertDescription>
-                            </Alert>
-                        )}
                         {exportingFiles && <p role="status" className="text-sm text-muted-foreground">Gerando arquivos...</p>}
                         {canShowExportActions && (
                             <div className="flex flex-col gap-5">
@@ -3424,23 +3350,21 @@ export function TableGenerator({
                                         </div>
                                     </div>
 
-                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-1">
                                         <DropdownMenu>
                                             <ButtonGroup className="w-full">
                                                 <Button
                                                     type="button"
-                                                    variant="outline"
                                                     onClick={() => handleExportImage()}
                                                     disabled={fileExportDisabled}
                                                     className="min-w-0 flex-1 justify-start"
                                                 >
                                                     <Download data-icon="inline-start" />
-                                                    <span className="truncate">Exportar imagem</span>
+                                                    <span className="truncate">Baixar imagem</span>
                                                 </Button>
                                                 <DropdownMenuTrigger asChild>
                                                     <Button
                                                         type="button"
-                                                        variant="outline"
                                                         size="icon"
                                                         disabled={exportingFiles || saving}
                                                         aria-label="Opções de exportação de imagem"
@@ -3508,7 +3432,7 @@ export function TableGenerator({
                                                     className="min-w-0 flex-1 justify-start"
                                                 >
                                                     <Download data-icon="inline-start" />
-                                                    <span className="truncate">Pacote: imagem + Excel</span>
+                                                    <span className="truncate">Baixar imagem e Excel</span>
                                                 </Button>
                                                 <DropdownMenuTrigger asChild>
                                                     <Button
@@ -3643,7 +3567,8 @@ export function TableGenerator({
                         )}
                     </CardContent>
                 </Card>
-            )}
+                )}
+            </div>
 
             </div>
             {showLivePreview && (

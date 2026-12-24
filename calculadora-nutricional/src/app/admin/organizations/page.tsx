@@ -88,7 +88,23 @@ export default async function OrganizationsPage({ searchParams }: {
                   <TableCell><Button asChild variant="outline" size="sm"><Link href={`/admin/organizations/${row.id}`}>Ver organização</Link></Button></TableCell>
                 </TableRow>)}</TableBody></Table>
             </div>
-            <div className="grid grid-cols-1 gap-3 lg:hidden">{result.rows.map((row) => <Card key={row.id}><CardHeader><div className="flex items-start justify-between gap-2"><div className="min-w-0 [overflow-wrap:anywhere]"><CardTitle className="text-base">{row.name}</CardTitle><CardDescription>{row.ownerEmail}</CardDescription></div><Badge variant="outline">{statusLabel[row.status]}</Badge></div></CardHeader><CardContent className="space-y-3 text-sm"><p>{row.document}</p><p><span className="text-muted-foreground">Plano e assinatura:</span> {row.plan} · {billingLabel(row.billingStatus)}</p><p><span className="text-muted-foreground">Vagas:</span> {seats(row.seatsUsed, row.seatLimit)}</p>{row.riskFlags.length ? <div className="flex flex-wrap gap-1">{row.riskFlags.map((flag) => <Badge key={flag} variant="destructive">{flag}</Badge>)}</div> : <Badge variant="secondary">Sem alerta</Badge>}<Button asChild variant="outline" className="w-full"><Link href={`/admin/organizations/${row.id}`}>Ver organização</Link></Button></CardContent></Card>)}</div>
+            <ul aria-label="Organizações cadastradas" className="divide-y lg:hidden">
+              {result.rows.map((row) => (
+                <li key={row.id} className="flex min-w-0 flex-col items-start gap-2 py-3 text-sm [overflow-wrap:anywhere]">
+                  <div className="flex w-full min-w-0 flex-wrap items-start gap-2">
+                    <Link href={`/admin/organizations/${row.id}`} className="min-w-0 flex-1 font-semibold hover:underline">{row.name}</Link>
+                    <Badge variant="outline">{statusLabel[row.status]}</Badge>
+                  </div>
+                  <p className="text-muted-foreground">{row.plan} · {billingLabel(row.billingStatus)}</p>
+                  <p className="text-muted-foreground">Vagas: {seats(row.seatsUsed, row.seatLimit)}</p>
+                  {row.riskFlags.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {row.riskFlags.map((flag) => <Badge key={flag} variant="destructive">{flag}</Badge>)}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
             <div className="mt-4 grid grid-cols-2 items-center gap-3 sm:grid-cols-[auto_1fr_auto]">
               <Button asChild variant="outline" className="justify-self-start" disabled={result.page <= 1}><Link aria-disabled={result.page <= 1} href={{ pathname: "/admin/organizations", query: { ...Object.fromEntries(Object.entries(params).filter(([, v]) => typeof v === "string")), page: Math.max(1, result.page - 1) } }}>Anterior</Link></Button>
               <span className="col-span-2 row-start-1 text-center text-sm text-muted-foreground sm:col-span-1 sm:col-start-2">Página {result.page} de {result.pages} · {result.total} organizações</span>

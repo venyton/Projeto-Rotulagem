@@ -5,7 +5,6 @@ import { PageHeader } from "@/components/layout/page-header";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -82,7 +81,7 @@ export default async function PlatformAuditPage() {
           </CardHeader>
           <CardContent>
             <div className="hidden lg:block">
-              <Table>
+              <Table containerProps={{ role: "region", "aria-label": "Tabela de eventos de auditoria", tabIndex: 0, className: "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" }}>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Data</TableHead>
@@ -109,26 +108,25 @@ export default async function PlatformAuditPage() {
                 </TableBody>
               </Table>
             </div>
-            <div className="grid grid-cols-1 gap-3 lg:hidden">
+            <ul aria-label="Eventos de auditoria" className="divide-y lg:hidden">
               {events.map((event) => (
-                <Card key={event.id} className="[overflow-wrap:anywhere]">
-                  <CardHeader>
-                    <CardTitle>{event.action}</CardTitle>
-                    <CardDescription>{formatDate(event.createdAt)} · {event.user?.email || "Sistema"}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex flex-col gap-2 text-sm">
-                    <div className="flex flex-wrap gap-2">
-                      <Badge variant="outline">{resultLabel(event.result)}</Badge>
-                      {event.actorRole ? <Badge variant="secondary">{event.actorRole}</Badge> : null}
-                    </div>
-                    <p><span className="text-muted-foreground">Permissão:</span> {event.permission}</p>
-                    <p><span className="text-muted-foreground">Alvo:</span> {event.targetId || event.targetType || "—"}</p>
-                    <p className="text-muted-foreground">Correlação: {event.correlationId || "—"}</p>
-                    <p className="text-muted-foreground">Acesso temporário: {event.privilegedSessionId || "—"}</p>
-                  </CardContent>
-                </Card>
+                <li key={event.id} className="flex min-w-0 flex-col gap-2 py-3 text-sm [overflow-wrap:anywhere]">
+                  <div className="flex flex-wrap items-start gap-2">
+                    <p className="min-w-0 flex-1 font-semibold">{event.action}</p>
+                    <Badge variant="outline">{resultLabel(event.result)}</Badge>
+                  </div>
+                  <p className="text-muted-foreground">{formatDate(event.createdAt)} · {event.user?.email || "Sistema"}</p>
+                  <details className="flex flex-col text-muted-foreground">
+                    <summary className="min-h-6 cursor-pointer font-medium text-foreground">Detalhes do evento</summary>
+                    {event.actorRole && <p>Perfil: {event.actorRole}</p>}
+                    <p>Permissão: {event.permission}</p>
+                    <p>Alvo: {event.targetId || event.targetType || "—"}</p>
+                    <p>Correlação: {event.correlationId || "—"}</p>
+                    <p>Acesso temporário: {event.privilegedSessionId || "—"}</p>
+                  </details>
+                </li>
               ))}
-            </div>
+            </ul>
           </CardContent>
         </Card>
       )}

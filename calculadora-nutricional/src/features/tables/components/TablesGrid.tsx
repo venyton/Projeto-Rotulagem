@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { Download, FileText, Plus, Search } from "lucide-react";
-import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -65,9 +64,8 @@ export function TablesGrid({
                 </form>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-                {tables.length === 0 ? (
-                    <Empty className="col-span-full bg-card">
+            {tables.length === 0 ? (
+                    <Empty className="bg-card">
                         <EmptyHeader>
                             <EmptyMedia variant="icon"><FileText aria-hidden="true" /></EmptyMedia>
                             <EmptyTitle>{searchQuery ? "Nenhuma tabela encontrada" : "Nenhuma tabela salva"}</EmptyTitle>
@@ -81,47 +79,43 @@ export function TablesGrid({
                             </EmptyContent>
                         ) : null}
                     </Empty>
-                ) : (
-                    tables.map(table => (
-                        <Card key={table.id} className="group overflow-hidden transition-colors hover:border-primary/40">
-                            <CardHeader className="border-b bg-muted/35 p-4">
-                                <CardTitle className="flex min-w-0 items-start gap-3">
-                                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-accent text-accent-foreground">
-                                        <FileText className="size-4" aria-hidden="true" />
-                                    </span>
-                                    <span className="mt-1 min-w-0 break-words text-base [overflow-wrap:anywhere]">{table.title}</span>
-                                </CardTitle>
-                            </CardHeader>
-                            <CardContent className="flex flex-col gap-1.5 p-4 text-xs text-muted-foreground *:break-words *:[overflow-wrap:anywhere]">
-                                <span>Porção: {table.portion}{table.uom}</span>
-                                <span>Grupo: {table.popGroup}</span>
-                                <span>Criado em {formatDate(table.createdAt)}</span>
-                            </CardContent>
-                            <CardFooter className={`grid ${hasExports ? "grid-cols-3" : "grid-cols-2"} gap-2 border-t bg-muted/25 p-3`}>
-                                <Button variant="outline" size="sm" className="w-full" asChild>
-                                    <Link href={`/dashboard/edit/${table.id}`}>Editar</Link>
+            ) : (
+                <ul aria-label="Tabelas salvas" className="divide-y rounded-lg border bg-card">
+                    {tables.map(table => (
+                        <li key={table.id} className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex min-w-0 items-start gap-3">
+                                <FileText className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                <div className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
+                                    <Link href={`/dashboard/edit/${table.id}`} className="font-semibold hover:underline">
+                                        {table.title}
+                                    </Link>
+                                    <ul aria-label="Dados da tabela" className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                                        <li>Porção: {table.portion} {table.uom}</li>
+                                        <li>Grupo: {table.popGroup}</li>
+                                        <li><time dateTime={table.createdAt}>Criado em {formatDate(table.createdAt)}</time></li>
+                                    </ul>
+                                </div>
+                            </div>
+                            <div className="flex shrink-0 flex-wrap items-center gap-1 sm:justify-end">
+                                <Button variant="outline" size="sm" asChild>
+                                    <Link href={`/dashboard/edit/${table.id}`} aria-label={`Editar ${table.title}`}>Editar</Link>
                                 </Button>
                                 {hasExports && (
-                                    <Button variant="outline" size="sm" className="w-full" asChild>
-                                        <a
-                                            href={`/api/export/memorial?tableId=${encodeURIComponent(table.id)}`}
-                                            download
-                                            title="Baixar memorial de cálculo em PDF"
-                                        >
+                                    <Button variant="ghost" size="sm" asChild>
+                                        <a href={`/api/export/memorial?tableId=${encodeURIComponent(table.id)}`} download aria-label={`Baixar memorial em PDF de ${table.title}`}>
                                             <Download data-icon="inline-start" />
-                                            <span className="hidden sm:inline">Memorial</span>
-                                            <span className="sm:hidden">PDF</span>
+                                            Memorial
                                         </a>
                                     </Button>
                                 )}
                                 <DeleteTableButton tableId={table.id} title={table.title} />
-                            </CardFooter>
-                        </Card>
-                    ))
-                )}
-            </div>
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+            )}
             {total > pageSize ? (
-                <div className="flex items-center justify-between gap-3 border-t pt-4 text-sm text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm text-muted-foreground">
                     <span>Mostrando {Math.min((page - 1) * pageSize + 1, total)}–{Math.min(page * pageSize, total)} de {total}</span>
                     <div className="flex gap-2">
                         {page > 1 ? (

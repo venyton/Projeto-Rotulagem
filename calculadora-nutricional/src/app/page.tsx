@@ -275,7 +275,7 @@ export default async function Home() {
                 <TabsContent value="ingredientes" className="p-4 sm:p-6">
                   <ItemGroup className="gap-2">
                     {INGREDIENT_EXAMPLES.map((ingredient, index) => (
-                      <Item key={ingredient.name} variant="outline">
+                      <Item role="listitem" key={ingredient.name} variant="outline">
                         <ItemMedia variant="icon">{index + 1}</ItemMedia>
                         <ItemContent>
                           <ItemTitle>{ingredient.name}</ItemTitle>
@@ -312,7 +312,7 @@ export default async function Home() {
                 <TabsContent value="entrega" className="p-4 sm:p-6">
                   <ItemGroup className="gap-2">
                     {EXPORT_FORMATS.map((format) => (
-                      <Item key={format.name} variant="muted">
+                      <Item role="listitem" key={format.name} variant="muted">
                         <ItemMedia variant="icon">
                           <FileDown aria-hidden="true" />
                         </ItemMedia>
@@ -373,7 +373,7 @@ export default async function Home() {
                     unoptimized
                     className="h-auto w-9 rounded-[3px] object-cover shadow-[0_0_0_1px_rgba(255,255,255,0.18)]"
                   />
-                  <span className="w-10 text-xs font-semibold tracking-[0.18em] text-slate-500 transition-colors group-hover:text-emerald-300">
+                  <span className="w-10 text-xs font-semibold tracking-[0.18em] text-slate-400 transition-colors group-hover:text-emerald-300">
                     {language.code}
                   </span>
                   <span className="type-heading-large text-white">
@@ -410,7 +410,7 @@ export default async function Home() {
 
             <ItemGroup className="mt-8 gap-3">
               {BENEFITS.map((benefit) => (
-                <Item key={benefit.title} variant="outline">
+                <Item role="listitem" key={benefit.title} variant="outline">
                   <ItemMedia variant="icon">
                     <Check aria-hidden="true" />
                   </ItemMedia>
@@ -440,7 +440,7 @@ export default async function Home() {
 
             <ItemGroup className="mt-10 grid gap-3 md:grid-cols-3">
               {AUDIENCE.map((audience) => (
-                <Item key={audience.title} variant="outline" className="items-start">
+                <Item role="listitem" key={audience.title} variant="outline" className="items-start">
                   <ItemMedia variant="icon">
                     <audience.icon aria-hidden="true" />
                   </ItemMedia>

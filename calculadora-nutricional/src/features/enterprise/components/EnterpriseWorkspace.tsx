@@ -747,9 +747,9 @@ export function EnterpriseWorkspace({
 
             <section className="app-panel mb-8 p-5 transition-all">
                 <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-                    <ControlSelect label={copy.productBase} help="Escolha a tabela brasileira salva que servirá como origem. Ela não será alterada por este módulo.">
+                    <Field id="enterprise-project" label={copy.productBase} help="Escolha a tabela brasileira salva que servirá como origem. Ela não será alterada por este módulo.">
                         <Select value={selectedTable.id} onValueChange={setSelectedTableId}>
-                            <SelectTrigger className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
+                            <SelectTrigger id="enterprise-project" className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -762,11 +762,11 @@ export function EnterpriseWorkspace({
                               </SelectGroup>
                             </SelectContent>
                         </Select>
-                    </ControlSelect>
+                    </Field>
 
-                    <ControlSelect label={copy.market} help="Define o formato visual, idioma obrigatório do rótulo, ordem dos nutrientes, símbolos frontais e alertas regulatórios.">
+                    <Field id="enterprise-market" label={copy.market} help="Define o formato visual, idioma obrigatório do rótulo, ordem dos nutrientes, símbolos frontais e alertas regulatórios.">
                         <Select value={market} onValueChange={(value) => setMarket(value as InternationalMarket)}>
-                            <SelectTrigger className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
+                            <SelectTrigger id="enterprise-market" className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -779,11 +779,11 @@ export function EnterpriseWorkspace({
                               </SelectGroup>
                             </SelectContent>
                         </Select>
-                    </ControlSelect>
+                    </Field>
 
-                    <ControlSelect label={copy.foodBase} help="Alguns países usam limites diferentes para alimentos sólidos e líquidos.">
+                    <Field id="enterprise-food-basis" label={copy.foodBase} help="Alguns países usam limites diferentes para alimentos sólidos e líquidos.">
                         <Select value={foodState} onValueChange={(value) => setFoodState(value as FoodPhysicalState)}>
-                            <SelectTrigger className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
+                            <SelectTrigger id="enterprise-food-basis" className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -793,11 +793,11 @@ export function EnterpriseWorkspace({
                               </SelectGroup>
                             </SelectContent>
                         </Select>
-                    </ControlSelect>
+                    </Field>
 
-                    <ControlSelect label={copy.status} help="Marque em que ponto o rótulo está no fluxo interno de aprovação.">
+                    <Field id="enterprise-approval-status" label={copy.status} help="Marque em que ponto o rótulo está no fluxo interno de aprovação.">
                         <Select value={approvalStatus} onValueChange={(value) => setApprovalStatus(value as ApprovalStatus)}>
-                            <SelectTrigger className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
+                            <SelectTrigger id="enterprise-approval-status" className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -810,7 +810,7 @@ export function EnterpriseWorkspace({
                               </SelectGroup>
                             </SelectContent>
                         </Select>
-                    </ControlSelect>
+                    </Field>
                 </div>
             </section>
 
@@ -915,16 +915,16 @@ export function EnterpriseWorkspace({
                         <div className="p-6">
                             <h3 className="mb-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Informações Básicas</h3>
                             <div className="grid gap-5 md:grid-cols-6 mb-8">
-                            <Field className="md:col-span-3" label={copy.localName} help="Nome comercial usado na prévia local. Edite na cópia se o país exigir adaptação de idioma ou descrição.">
-                                <Input
+                            <Field id="enterprise-name" className="md:col-span-3" label={copy.localName} help="Nome comercial usado na prévia local. Edite na cópia se o país exigir adaptação de idioma ou descrição.">
+                                <Input id="enterprise-name"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={workingTable.title}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateLocalizedDraft("title", event.target.value)}
                                 />
                             </Field>
-                            <Field label={copy.portion} help="Quantidade de alimento usada como serving/porção local. Confira a regra de referência do país.">
-                                <Input
+                            <Field id="enterprise-portion" label={copy.portion} help="Quantidade de alimento usada como serving/porção local. Confira a regra de referência do país.">
+                                <Input id="enterprise-portion"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     type="number"
                                     value={workingTable.portion || ""}
@@ -932,13 +932,13 @@ export function EnterpriseWorkspace({
                                     onChange={(event) => updateLocalizedDraft("portion", parseFloat(event.target.value) || 0)}
                                 />
                             </Field>
-                            <Field label={copy.unit} help="Unidade exibida no rótulo local. EUA e Canadá podem pedir medidas em formatos próprios.">
+                            <Field id="enterprise-unit" label={copy.unit} help="Unidade exibida no rótulo local. EUA e Canadá podem pedir medidas em formatos próprios.">
                                 <Select
                                     value={workingTable.uom || "g"}
                                     onValueChange={(value) => updateLocalizedDraft("uom", value)}
                                     disabled={!isLocalizedDraft}
                                 >
-                                    <SelectTrigger className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
+                                    <SelectTrigger id="enterprise-unit" className={ENTERPRISE_SELECT_TRIGGER_CLASS}>
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -950,8 +950,8 @@ export function EnterpriseWorkspace({
                                     </SelectContent>
                                 </Select>
                             </Field>
-                            <Field label={copy.content} help="Conteúdo líquido da embalagem. Necessário para porções por embalagem e auditoria.">
-                                <Input
+                            <Field id="enterprise-content" label={copy.content} help="Conteúdo líquido da embalagem. Necessário para porções por embalagem e auditoria.">
+                                <Input id="enterprise-content"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     type="number"
                                     value={workingTable.packageContent || ""}
@@ -959,56 +959,56 @@ export function EnterpriseWorkspace({
                                     onChange={(event) => updateLocalizedDraft("packageContent", parseFloat(event.target.value) || null)}
                                 />
                             </Field>
-                            <Field className="md:col-span-3" label={copy.localMeasure} help="Texto de medida compreensível no país, como serving, porción, portion ou medida local.">
-                                <Input
+                            <Field id="enterprise-household" className="md:col-span-3" label={copy.localMeasure} help="Texto de medida compreensível no país, como serving, porción, portion ou medida local.">
+                                <Input id="enterprise-household"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={workingTable.householdMeasure}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateLocalizedDraft("householdMeasure", event.target.value)}
                                 />
                             </Field>
-                            <Field className="md:col-span-3" label={copy.servings} help="Declaração local de quantidade de porções por embalagem/contêiner/envase.">
-                                <Input
+                            <Field id="enterprise-servings" className="md:col-span-3" label={copy.servings} help="Declaração local de quantidade de porções por embalagem/contêiner/envase.">
+                                <Input id="enterprise-servings"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={workingTable.servingsPerPackage || ""}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateLocalizedDraft("servingsPerPackage", event.target.value)}
                                 />
                             </Field>
-                            <Field className="md:col-span-3" label={copy.legalName} help="Nome legal revisado para o país. Use quando o nome comercial não for suficiente para a legislação local.">
-                                <Input
+                            <Field id="enterprise-legal-name" className="md:col-span-3" label={copy.legalName} help="Nome legal revisado para o país. Use quando o nome comercial não for suficiente para a legislação local.">
+                                <Input id="enterprise-legal-name"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={metadata?.legalName || ""}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateMetadata("legalName", event.target.value)}
                                 />
                             </Field>
-                            <Field className="md:col-span-3" label={copy.category} help="Categoria regulatória local usada para confirmar porção de referência, idioma, claims e exceções.">
-                                <Input
+                            <Field id="enterprise-category" className="md:col-span-3" label={copy.category} help="Categoria regulatória local usada para confirmar porção de referência, idioma, claims e exceções.">
+                                <Input id="enterprise-category"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={metadata?.category || ""}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateMetadata("category", event.target.value)}
                                 />
                             </Field>
-                            <Field className="md:col-span-3" label={copy.labelLanguage} help="Idioma que deverá aparecer no rótulo final deste mercado.">
-                                <Input
+                            <Field id="enterprise-label-language" className="md:col-span-3" label={copy.labelLanguage} help="Idioma que deverá aparecer no rótulo final deste mercado.">
+                                <Input id="enterprise-label-language"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={metadata?.language || marketConfig.languageRequirement}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateMetadata("language", event.target.value)}
                                 />
                             </Field>
-                            <Field className="md:col-span-3" label={copy.intendedClaims} help="Alegações comerciais pretendidas. O painel de claims ajuda a decidir o que pode seguir para revisão.">
-                                <Input
+                            <Field id="enterprise-intended-claims" className="md:col-span-3" label={copy.intendedClaims} help="Alegações comerciais pretendidas. O painel de claims ajuda a decidir o que pode seguir para revisão.">
+                                <Input id="enterprise-intended-claims"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={metadata?.intendedClaims || ""}
                                     disabled={!isLocalizedDraft}
                                     onChange={(event) => updateMetadata("intendedClaims", event.target.value)}
                                 />
                             </Field>
-                            <Field className="md:col-span-6" label={copy.adjustmentNotes} help="Espaço para registrar a decisão regulatória, troca de ingrediente, alteração de porção ou justificativa de aprovação.">
-                                <Input
+                            <Field id="enterprise-notes" className="md:col-span-6" label={copy.adjustmentNotes} help="Espaço para registrar a decisão regulatória, troca de ingrediente, alteração de porção ou justificativa de aprovação.">
+                                <Input id="enterprise-notes"
                                     className={ENTERPRISE_INPUT_CLASS}
                                     value={metadata?.adjustmentNotes || ""}
                                     disabled={!isLocalizedDraft}
@@ -1024,11 +1024,12 @@ export function EnterpriseWorkspace({
                             {legalFields.map((item) => (
                                 <Field
                                     key={item.field}
+                                    id={`enterprise-legal-${item.field}`}
                                     className={item.span || "md:col-span-3"}
                                     label={item.label}
                                     help={item.help}
                                 >
-                                    <Input
+                                    <Input id={`enterprise-legal-${item.field}`}
                                         className={ENTERPRISE_INPUT_CLASS}
                                         value={(metadata?.[item.field] as string | undefined) || ""}
                                         disabled={!isLocalizedDraft}
@@ -1111,9 +1112,9 @@ export function EnterpriseWorkspace({
                         <div className="flex items-center justify-between border-b border-border/60 bg-muted/10 p-5">
                             <PanelTitle title={copy.technicalTable} detail={marketConfig.servingBasis} />
                         </div>
-                            <div className="overflow-x-auto p-5">
+                            <div className="min-w-0 p-5">
                             <div className="elevation-bordered overflow-hidden rounded-lg">
-                                <Table className="min-w-[34rem]">
+                                <Table className="min-w-[34rem]" containerProps={{ role: "region", "aria-label": copy.technicalTable, tabIndex: 0, className: "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring" }}>
                                     <TableHeader>
                                         <TableRow>
                                             <TableHead>{copy.nutrient}</TableHead>
@@ -1160,11 +1161,11 @@ export function EnterpriseWorkspace({
                     <Panel>
                         <PanelHeader title="GS1 Digital Link" detail={copy.gs1Detail} />
                         <div className="grid gap-5 p-5 md:grid-cols-[1fr_1fr_auto] md:items-end">
-                            <Field label="GTIN">
-                                <Input className={ENTERPRISE_INPUT_CLASS} value={gtin} onChange={(event) => setGtin(event.target.value)} placeholder="7890000000000" />
+                            <Field id="enterprise-gtin" label="GTIN">
+                                <Input id="enterprise-gtin" className={ENTERPRISE_INPUT_CLASS} value={gtin} onChange={(event) => setGtin(event.target.value)} placeholder="7890000000000" />
                             </Field>
-                            <Field label={copy.lot}>
-                                <Input className={ENTERPRISE_INPUT_CLASS} value={lot} onChange={(event) => setLot(event.target.value)} placeholder="L2401" />
+                            <Field id="enterprise-lot" label={copy.lot}>
+                                <Input id="enterprise-lot" className={ENTERPRISE_INPUT_CLASS} value={lot} onChange={(event) => setLot(event.target.value)} placeholder="L2401" />
                             </Field>
                             {canExport ? (
                                 <Button variant="outline" className="gap-2" onClick={copyGs1Link}>
@@ -1206,25 +1207,13 @@ function PanelTitle({ title, detail }: { title: string; detail?: string }) {
     );
 }
 
-function ControlSelect({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
+function Field({ id, label, help, className, children }: { id: string; label: string; help?: string; className?: string; children: React.ReactNode }) {
     return (
-        <div className={`space-y-2 ${SAFE_TEXT_CLASS}`}>
-            <Label className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground break-words [overflow-wrap:anywhere]">
-                {label}
+        <div className={className ? `flex flex-col gap-2 ${SAFE_TEXT_CLASS} ${className}` : `flex flex-col gap-2 ${SAFE_TEXT_CLASS}`}>
+            <div className="flex items-center gap-1">
+                <Label htmlFor={id} className="min-w-0 [overflow-wrap:anywhere]">{label}</Label>
                 {help && <HelpTip>{help}</HelpTip>}
-            </Label>
-            {children}
-        </div>
-    );
-}
-
-function Field({ label, help, className, children }: { label: string; help?: string; className?: string; children: React.ReactNode }) {
-    return (
-        <div className={className ? `space-y-2 ${SAFE_TEXT_CLASS} ${className}` : `space-y-2 ${SAFE_TEXT_CLASS}`}>
-            <Label className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted-foreground break-words [overflow-wrap:anywhere]">
-                {label}
-                {help && <HelpTip>{help}</HelpTip>}
-            </Label>
+            </div>
             {children}
         </div>
     );

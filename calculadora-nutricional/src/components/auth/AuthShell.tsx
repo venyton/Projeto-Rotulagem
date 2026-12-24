@@ -1,6 +1,6 @@
 import { LockKeyhole, ShieldCheck } from "lucide-react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 
 type AuthShellProps = {
     title: string;
@@ -24,8 +24,8 @@ export function AuthShell({ title, description, children }: AuthShellProps) {
                             </span>
                         </div>
                         <div>
-                            <CardTitle className="type-heading-large text-primary-foreground">{title}</CardTitle>
-                            <CardDescription className="type-body-small mt-2 max-w-sm text-primary-foreground/80">{description}</CardDescription>
+                            <h1 className="type-heading-large">{title}</h1>
+                            <CardDescription className="type-body-small mt-2 max-w-sm text-primary-foreground">{description}</CardDescription>
                         </div>
                     </div>
                 </CardHeader>

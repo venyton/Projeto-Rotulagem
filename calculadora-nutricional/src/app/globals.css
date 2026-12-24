@@ -88,16 +88,16 @@
 }
 
 :root {
-  /* SoIZI semantic tokens, mapped to the same role-based model used by ADS. */
+  /* SoIZI brand actions and Atlassian Design System neutral, status, and interaction tokens. */
   --radius: 0.5rem;
   --grid-wide: 81rem;
   --grid-narrow: 54rem;
-  --surface-sunken: #f1f2f4;
+  --surface-sunken: #f8f8f8;
   --surface-default: #ffffff;
   --surface-raised: #ffffff;
   --surface-floating: #ffffff;
   --surface-overlay: #ffffff;
-  --border-subtle: #dfe1e6;
+  --border-subtle: var(--border);
   --border-strong: color-mix(in oklab, var(--border) 70%, var(--foreground) 30%);
   --shadow-level-1: 0 1px 1px rgb(9 30 66 / 0.12), 0 1px 3px rgb(9 30 66 / 0.08);
   --shadow-level-2: 0 2px 4px rgb(9 30 66 / 0.14), 0 4px 8px rgb(9 30 66 / 0.08);
@@ -111,16 +111,16 @@
   --shadow-overflow: 0 2px 8px rgb(9 30 66 / 0.16);
   color-scheme: light;
 
-  --background: #f7f8f9;
-  --foreground: #172b4d;
+  --background: #f8f8f8;
+  --foreground: #292a2e;
   --header: #ffffff;
-  --footer: #f1f2f4;
+  --footer: #f8f8f8;
 
   --card: var(--surface-raised);
-  --card-foreground: #172b4d;
+  --card-foreground: var(--foreground);
 
   --popover: var(--surface-overlay);
-  --popover-foreground: #172b4d;
+  --popover-foreground: var(--foreground);
 
   --primary: #0c66e4;
   --primary-foreground: #ffffff;
@@ -128,18 +128,18 @@
   --primary-pressed: #09326c;
 
   --secondary: #f1f2f4;
-  --secondary-foreground: #172b4d;
+  --secondary-foreground: var(--foreground);
 
   --muted: #f1f2f4;
-  --muted-foreground: #5e6c84;
+  --muted-foreground: #505258;
 
   --accent: #dfe1e6;
-  --accent-foreground: #172b4d;
+  --accent-foreground: var(--foreground);
 
-  --destructive: #de350b;
-  --destructive-text: #bf2600;
+  --destructive: #c9372c;
+  --destructive-text: #ae2e24;
   --destructive-foreground: #ffffff;
-  --destructive-hover: #c9372c;
+  --destructive-hover: #ae2e24;
   --destructive-subtle: #ffebe6;
   --destructive-border: #ffbdad;
   --success: #216e4e;
@@ -147,18 +147,18 @@
   --success-subtle: #dcfff1;
   --success-border: #7ee2b8;
   --warning: #b65c00;
-  --warning-text: #974f00;
+  --warning-text: #9e4c00;
   --warning-foreground: #ffffff;
-  --warning-subtle: #fff7d6;
+  --warning-subtle: #fff5db;
   --warning-border: #f5cd47;
   --information: #0055cc;
   --information-subtle: #deebff;
   --information-border: #85b8ff;
 
-  --border: #dfe1e6;
-  --input: #7a8699;
+  --border: #0b120e24;
+  --input: #8c8f97;
   --input-background: #ffffff;
-  --ring: #0c66e4;
+  --ring: #4688ec;
   --overlay: rgb(9 30 66 / 0.54);
 
   --chart-1: #0c66e4;
@@ -168,24 +168,24 @@
   --chart-5: #5e4db2;
 
   --sidebar: #ffffff;
-  --sidebar-foreground: #172b4d;
-  --sidebar-primary: #0c66e4;
-  --sidebar-primary-foreground: #ffffff;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
   --sidebar-accent: #e9f2ff;
   --sidebar-accent-foreground: #0c66e4;
-  --sidebar-border: #dfe1e6;
-  --sidebar-ring: #0c66e4;
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
 .dark,
 [data-theme="dark"] {
   color-scheme: dark;
-  --surface-sunken: #101214;
-  --surface-default: #161a1d;
-  --surface-raised: #1d2125;
+  --surface-sunken: #18191a;
+  --surface-default: #1f1f21;
+  --surface-raised: #242528;
   --surface-floating: #22272b;
-  --surface-overlay: #22272b;
-  --border-subtle: #3d464f;
+  --surface-overlay: #2b2c2f;
+  --border-subtle: var(--border);
   --border-strong: color-mix(in oklab, var(--border) 70%, var(--foreground) 30%);
   --shadow-level-1: 0 1px 2px rgb(0 0 0 / 0.28), 0 2px 4px rgb(0 0 0 / 0.12);
   --shadow-level-2: 0 3px 6px rgb(0 0 0 / 0.32), 0 6px 12px rgb(0 0 0 / 0.16);
@@ -198,16 +198,16 @@
   --shadow-modal: var(--shadow-level-4);
   --shadow-overflow: 0 3px 10px rgb(0 0 0 / 0.42);
 
-  --background: #101214;
-  --foreground: #b6c2cf;
-  --header: #161a1d;
-  --footer: #161a1d;
+  --background: #18191a;
+  --foreground: #cecfd2;
+  --header: #1f1f21;
+  --footer: #1f1f21;
 
   --card: var(--surface-raised);
-  --card-foreground: #b6c2cf;
+  --card-foreground: var(--foreground);
 
   --popover: var(--surface-overlay);
-  --popover-foreground: #b6c2cf;
+  --popover-foreground: var(--foreground);
 
   --primary: #579dff;
   --primary-foreground: #0d1f3c;
@@ -215,16 +215,16 @@
   --primary-pressed: #cce0ff;
 
   --secondary: #22272b;
-  --secondary-foreground: #b6c2cf;
+  --secondary-foreground: var(--foreground);
 
   --muted: #1d2125;
-  --muted-foreground: #8c9bab;
+  --muted-foreground: #a9abaf;
 
   --accent: #282e33;
-  --accent-foreground: #b6c2cf;
+  --accent-foreground: var(--foreground);
 
-  --destructive: #f15b50;
-  --destructive-text: #ff8f86;
+  --destructive: #f87168;
+  --destructive-text: #fd9891;
   --destructive-foreground: #1d1110;
   --destructive-hover: #fd9891;
   --destructive-subtle: #5d1f1a;
@@ -234,18 +234,18 @@
   --success-subtle: #164b35;
   --success-border: #4bce97;
   --warning: #f6c342;
-  --warning-text: #f6c342;
+  --warning-text: #fbc828;
   --warning-foreground: #2b2108;
-  --warning-subtle: #533f04;
+  --warning-subtle: #3a2c1f;
   --warning-border: #f5cd47;
   --information: #85b8ff;
   --information-subtle: #09326c;
   --information-border: #579dff;
 
-  --border: #3d464f;
-  --input: #738091;
+  --border: #e3e4f21f;
+  --input: #7e8188;
   --input-background: #101214;
-  --ring: #579dff;
+  --ring: #8fb8f6;
   --overlay: rgb(0 0 0 / 0.66);
 
   --chart-1: #579dff;
@@ -254,14 +254,14 @@
   --chart-4: #f6c342;
   --chart-5: #9f8fef;
 
-  --sidebar: #161a1d;
-  --sidebar-foreground: #b6c2cf;
-  --sidebar-primary: #579dff;
-  --sidebar-primary-foreground: #0d1f3c;
+  --sidebar: #1f1f21;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
   --sidebar-accent: #1c2b41;
   --sidebar-accent-foreground: #9fc5ff;
-  --sidebar-border: #3d464f;
-  --sidebar-ring: #579dff;
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
 }
 
 @layer base {
@@ -658,6 +658,12 @@
 
   /* The table editor is one continuous workbench: clear task phases, quieter
    * field clusters, and no stack of unrelated cards competing for attention. */
+  .table-editor-heading {
+    font-size: 1.25rem;
+    line-height: 1.5rem;
+    font-weight: 653;
+  }
+
   .editor-table-overview {
     border-radius: var(--radius-lg);
     border: 1px solid var(--border-subtle);

@@ -11,7 +11,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
 import { Textarea } from "@/components/ui/textarea";
 import {
     Table,
@@ -110,16 +110,21 @@ const settingsErrorMessages: Record<string, string> = {
     profile_name: "Já existe um perfil com esse nome em uma organização. Escolha outro nome para o padrão global.",
 };
 
-function TabLink({ tab }: { tab: (typeof tabs)[number] }) {
+function TabLink({ tab, active }: { tab: (typeof tabs)[number]; active: boolean }) {
     const Icon = tab.icon;
 
     return (
-        <TabsTrigger value={tab.key} asChild>
-            <Link href={`/dashboard/settings?tab=${tab.key}`} className="inline-flex items-center gap-2">
-                <Icon aria-hidden="true" />
-                {tab.label}
-            </Link>
-        </TabsTrigger>
+        <Link
+            href={`/dashboard/settings?tab=${tab.key}`}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+                "inline-flex min-h-9 items-center gap-2 rounded-md px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+                active ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground"
+            )}
+        >
+            <Icon className="size-4" aria-hidden="true" />
+            {tab.label}
+        </Link>
     );
 }
 
@@ -243,13 +248,9 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
                     : "Gerencie a equipe e os perfis do workspace ativo."}
             />
 
-            <Tabs value={activeTab}>
-              <TabsList>
-                {visibleTabs.map((tab) => (
-                    <TabLink key={tab.key} tab={tab} />
-                ))}
-              </TabsList>
-            </Tabs>
+            <nav aria-label="Seções de configurações" className="flex flex-wrap gap-2 border-b pb-2">
+                {visibleTabs.map((tab) => <TabLink key={tab.key} tab={tab} active={activeTab === tab.key} />)}
+            </nav>
 
             {params?.settingsError ? (
                 <Alert variant="destructive"><AlertDescription>{settingsErrorMessages[params.settingsError] || "Não foi possível salvar a alteração."}</AlertDescription></Alert>

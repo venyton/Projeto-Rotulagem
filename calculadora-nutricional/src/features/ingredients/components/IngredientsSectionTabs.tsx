@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { FileSearch, PackageSearch } from "lucide-react";
 
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 type IngredientsSectionTab = "ingredients" | "technical-sheets";
 
@@ -31,21 +31,21 @@ export function IngredientsSectionTabs({
   if (visibleTabs.length < 2) return null;
 
   return (
-    <Tabs value={activeTab} className="w-full">
-      <TabsList variant="line" aria-label="Seção de ingredientes" className="w-full justify-start overflow-x-auto">
-        {visibleTabs.map((tab) => {
-          const Icon = tab.icon;
-
-          return (
-            <TabsTrigger key={tab.value} value={tab.value} asChild>
-              <Link href={tab.href} className="inline-flex min-w-max items-center gap-2">
-                <Icon aria-hidden="true" />
-                {tab.label}
-              </Link>
-            </TabsTrigger>
-          );
-        })}
-      </TabsList>
-    </Tabs>
+    <nav aria-label="Seção de ingredientes" className="flex flex-wrap gap-2 border-b pb-2">
+      {visibleTabs.map(({ value, href, label, icon: Icon }) => (
+        <Link
+          key={value}
+          href={href}
+          aria-current={value === activeTab ? "page" : undefined}
+          className={cn(
+            "inline-flex min-h-9 items-center gap-2 rounded-md px-3 text-sm font-semibold hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+            value === activeTab ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground"
+          )}
+        >
+          <Icon className="size-4" aria-hidden="true" />
+          {label}
+        </Link>
+      ))}
+    </nav>
   );
 }
