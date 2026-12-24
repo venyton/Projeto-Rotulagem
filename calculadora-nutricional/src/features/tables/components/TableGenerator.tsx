@@ -3311,9 +3311,16 @@ export function TableGenerator({
                         </div>
                     )}
 
-                    {result && canExport && (
-                        <CardFooter className="justify-end pt-4">
-                            <Button type="button" onClick={() => showEditorStep("export")}>Ir para documentos e exportação</Button>
+                    {result && (canExport || !shouldShowFopSeal) && (
+                        <CardFooter className="flex flex-wrap justify-end gap-2 pt-4">
+                            {!shouldShowFopSeal && (
+                                <Button type="button" variant="outline" onClick={handleOpenLupaEditor} disabled={saving}>
+                                    {saving ? "Salvando..." : tableId ? "Simular lupa" : "Salvar e simular lupa"}
+                                </Button>
+                            )}
+                            {canExport && (
+                                <Button type="button" onClick={() => showEditorStep("export")}>Ir para documentos e exportação</Button>
+                            )}
                         </CardFooter>
                     )}
                 </Card>

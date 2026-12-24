@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSet, FieldLegend } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,8 @@ import {
   buildDimensionedLupaSvg,
   buildLupaSvg,
   calculateLupa,
+  getLupaCompositions,
+  LUPA_COMPOSITION_LABELS,
   LUPA_NUTRIENTS,
   LUPA_NORMATIVE_REFERENCES,
   normalizeLupaStyleConfig,
@@ -72,7 +75,7 @@ function downloadBlob(blob: Blob, fileName: string) {
   URL.revokeObjectURL(url);
 }
 
-async function downloadPng(svg: string, widthMm: number, heightMm: number) {
+async function downloadPng(svg: string, widthMm: number, heightMm: number, filename: string) {
   const scale = 600 / 25.4;
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
   try {
@@ -92,19 +95,19 @@ async function downloadPng(svg: string, widthMm: number, heightMm: number) {
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("Não foi possível gerar o PNG.");
-    downloadBlob(blob, "lupa-rotulagem-frontal-600dpi.png");
+    downloadBlob(blob, filename);
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-async function downloadWorkbook(config: LupaStyleConfig, calculation: ReturnType<typeof calculateLupa>, nutrients: LupaNutrientKey[]) {
+async function downloadWorkbook(config: LupaStyleConfig, calculation: LupaCalculation, nutrients: LupaNutrientKey[], simulation: boolean) {
   const ExcelJSModule = await import("exceljs");
   const ExcelJS = ExcelJSModule.default;
   const workbook = new ExcelJS.Workbook();
   const summary = workbook.addWorksheet("Resumo");
   summary.columns = [{ width: 42 }, { width: 42 }];
-  summary.addRow(["Construtor de lupa", "Rotulagem nutricional frontal"]);
+  summary.addRow(["Construtor de lupa", simulation ? "Simulação de nutrientes" : "Rotulagem nutricional frontal"]);
   summary.addRows([
     ["Painel principal", `${format(calculation.panel.heightMm)} × ${format(calculation.panel.widthMm)} mm`],
     ["Área do painel", `${format(calculation.panel.areaCm2)} cm²`],
@@ -127,10 +130,11 @@ async function downloadWorkbook(config: LupaStyleConfig, calculation: ReturnType
   dimensions.addRow(["Elemento", "Relação", "Valor (mm)"]);
   if (calculation.geom) {
     const geometry = calculation.geom;
+    summary.addRow(["Composição", LUPA_COMPOSITION_LABELS[geometry.composition]]);
     dimensions.addRows([
       ["Y", "altura da letra A", format(geometry.Y, 3)],
       ["Z", "largura da letra I", format(geometry.Z, 3)],
-      ["Largura total", "8Y + 6Z", format(geometry.totalW, 3)],
+      ["Largura total", `${geometry.columns} × 8Y + ${4 + geometry.columns * 2}Z`, format(geometry.totalW, 3)],
       ["Altura total", "blocos + margens", format(geometry.totalH, 3)],
       ["Largura do bloco", "8Y", format(geometry.blockW, 3)],
       ["Altura do bloco", "3Y", format(geometry.blockH, 3)],
@@ -158,7 +162,8 @@ async function downloadWorkbook(config: LupaStyleConfig, calculation: ReturnType
     references.addRow([reference.title, reference.description, reference.url]);
   });
   const buffer = await workbook.xlsx.writeBuffer();
-  downloadBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "lupa-calculo.xlsx");
+  const filename = simulation ? "simulacao-lupa-calculo.xlsx" : "lupa-calculo.xlsx";
+  downloadBlob(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), filename);
 }
 
 export function LupaEditor({
@@ -175,19 +180,38 @@ export function LupaEditor({
   const [savedSource, setSavedSource] = useState<"table" | "tenant" | "default">(initialSource);
   const [previewMode, setPreviewMode] = useState<"proportional" | "fit">("proportional");
   const [isPending, startTransition] = useTransition();
-  const calculation = useMemo(() => calculateLupa(config, activeNutrients), [activeNutrients, config]);
+  const [simulation, setSimulation] = useState<{ nutrients: LupaNutrientKey[]; config: LupaStyleConfig } | null>(null);
+  const nutrients = simulation?.nutrients ?? activeNutrients;
+  const previewConfig = simulation?.config ?? config;
+  const calculation = useMemo(() => calculateLupa(previewConfig, nutrients), [previewConfig, nutrients]);
+  const compositions = useMemo(
+    () => getLupaCompositions(nutrients.length).flatMap((option) => {
+      const result = calculateLupa({ ...previewConfig, composition: option }, nutrients);
+      return result.geom ? [{ ...result, geom: result.geom }] : [];
+    }),
+    [previewConfig, nutrients],
+  );
   const geometry = calculation.geom;
   const hasApplicableLupa = activeNutrients.length > 0;
+  const filenamePrefix = simulation ? "simulacao-" : "";
   const proportionalPreviewWidth = geometry ? Math.round(geometry.totalW * 12) : 0;
+
+  const updatePreviewConfig = (update: (current: LupaStyleConfig) => LupaStyleConfig) => {
+    if (simulation) {
+      setSimulation((current) => current && { ...current, config: update(current.config) });
+    } else {
+      setConfig(update);
+    }
+  };
 
   const setDimension = (key: "panelHeight" | "panelWidth", raw: string) => {
     const parsed = Number(raw.replace(",", "."));
-    setConfig((current) => ({ ...current, [key]: Number.isFinite(parsed) ? parsed : 0 }));
+    updatePreviewConfig((current) => ({ ...current, [key]: Number.isFinite(parsed) ? parsed : 0 }));
   };
 
   const setUnit = (unit: string) => {
     if (unit !== "cm" && unit !== "mm") return;
-    setConfig((current) => {
+    updatePreviewConfig((current) => {
       const nextUnit = unit as LupaUnit;
       if (current.unit === nextUnit) return current;
       const factor = nextUnit === "mm" ? 10 : 0.1;
@@ -201,11 +225,12 @@ export function LupaEditor({
   };
 
   const handleSave = () => {
+    if (simulation) return;
     if (!hasApplicableLupa) {
       toast.error("Esta tabela não possui uma lupa aplicável.");
       return;
     }
-    if (!calculation.ok) {
+    if (!calculation.ok || !geometry) {
       if (calculation.status === "optional") {
         toast.info("Para painéis inferiores a 35 cm², a declaração da lupa é opcional e não é gerada automaticamente.");
       } else {
@@ -215,7 +240,7 @@ export function LupaEditor({
     }
 
     startTransition(async () => {
-      const result = await saveLupaStyle({ tableId, scope, config });
+      const result = await saveLupaStyle({ tableId, scope, config: { ...config, composition: geometry.composition } });
       if (!result.ok) {
         toast.error(result.message);
         return;
@@ -228,8 +253,9 @@ export function LupaEditor({
 
   const handleSvgDownload = (kind: "lupa" | "technical") => {
     if (!geometry) return;
-    const output = kind === "lupa" ? buildLupaSvg(geometry, activeNutrients) : buildDimensionedLupaSvg(geometry, activeNutrients);
-    downloadBlob(new Blob([output], { type: "image/svg+xml;charset=utf-8" }), kind === "lupa" ? "lupa-rotulagem-frontal.svg" : "lupa-desenho-tecnico.svg");
+    const output = kind === "lupa" ? buildLupaSvg(geometry, nutrients) : buildDimensionedLupaSvg(geometry, nutrients);
+    const filename = kind === "lupa" ? "lupa-rotulagem-frontal.svg" : "lupa-desenho-tecnico.svg";
+    downloadBlob(new Blob([output], { type: "image/svg+xml;charset=utf-8" }), filenamePrefix + filename);
   };
 
   return (
@@ -257,12 +283,12 @@ export function LupaEditor({
                 <FieldSet>
                   <FieldLegend>Medidas do painel principal</FieldLegend>
                   <FieldGroup className="grid grid-cols-2 gap-3">
-                    <Field><FieldLabel htmlFor="lupa-panel-height">Altura</FieldLabel><Input id="lupa-panel-height" inputMode="decimal" value={config.panelHeight || ""} onChange={(event) => setDimension("panelHeight", event.target.value)} /></Field>
-                    <Field><FieldLabel htmlFor="lupa-panel-width">Largura</FieldLabel><Input id="lupa-panel-width" inputMode="decimal" value={config.panelWidth || ""} onChange={(event) => setDimension("panelWidth", event.target.value)} /></Field>
+                    <Field><FieldLabel htmlFor="lupa-panel-height">Altura</FieldLabel><Input id="lupa-panel-height" inputMode="decimal" value={previewConfig.panelHeight || ""} onChange={(event) => setDimension("panelHeight", event.target.value)} /></Field>
+                    <Field><FieldLabel htmlFor="lupa-panel-width">Largura</FieldLabel><Input id="lupa-panel-width" inputMode="decimal" value={previewConfig.panelWidth || ""} onChange={(event) => setDimension("panelWidth", event.target.value)} /></Field>
                   </FieldGroup>
                   <Field>
                     <FieldLabel>Unidade</FieldLabel>
-                    <ToggleGroup className="grid w-full grid-cols-2" type="single" variant="outline" value={config.unit} onValueChange={setUnit} aria-label="Unidade do painel"><ToggleGroupItem className="w-full" value="cm">Centímetros</ToggleGroupItem><ToggleGroupItem className="w-full" value="mm">Milímetros</ToggleGroupItem></ToggleGroup>
+                    <ToggleGroup className="grid w-full grid-cols-2" type="single" variant="outline" value={previewConfig.unit} onValueChange={setUnit} aria-label="Unidade do painel"><ToggleGroupItem className="w-full" value="cm">Centímetros</ToggleGroupItem><ToggleGroupItem className="w-full" value="mm">Milímetros</ToggleGroupItem></ToggleGroup>
                     <FieldDescription>Use a área principal disponível no rótulo, não a área da tabela nutricional.</FieldDescription>
                   </Field>
                 </FieldSet>
@@ -270,11 +296,53 @@ export function LupaEditor({
 
               <Separator />
 
-              <section aria-labelledby="lupa-nutrients-title">
-                <h3 id="lupa-nutrients-title" className="text-sm font-medium">Nutrientes identificados</h3>
-                <div className="mt-3 flex flex-wrap gap-2">{activeNutrients.map((key) => <Badge key={key} variant="secondary">{LUPA_NUTRIENTS.find((item) => item.key === key)?.label}</Badge>)}</div>
-                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Estes itens vêm do cálculo nutricional da tabela e mantêm a composição consistente.</p>
-              </section>
+              <FieldSet>
+                <FieldLegend id="lupa-nutrients-title">Nutrientes da lupa</FieldLegend>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  value={simulation ? "simulation" : "table"}
+                  onValueChange={(value) => {
+                    if (value === "table") setSimulation(null);
+                    if (value === "simulation") setSimulation({
+                      nutrients: activeNutrients.length ? activeNutrients : LUPA_NUTRIENTS.map(({ key }) => key),
+                      config,
+                    });
+                  }}
+                  aria-labelledby="lupa-nutrients-title"
+                >
+                  <ToggleGroupItem value="table">Da tabela</ToggleGroupItem>
+                  <ToggleGroupItem value="simulation">Simular</ToggleGroupItem>
+                </ToggleGroup>
+                {simulation ? (
+                  <>
+                    <FieldDescription>As medidas e os nutrientes desta simulação não são aplicados à tabela. Os arquivos baixados recebem o prefixo “simulação”.</FieldDescription>
+                    <FieldGroup className="gap-3">
+                      {LUPA_NUTRIENTS.map(({ key, label }) => (
+                        <Field key={key} orientation="horizontal">
+                          <Checkbox
+                            id={`lupa-simulation-${key}`}
+                            checked={simulation.nutrients.includes(key)}
+                            onCheckedChange={(checked) => setSimulation((current) => {
+                              if (!current) return current;
+                              const selected = new Set(current.nutrients);
+                              if (checked === true) selected.add(key);
+                              else selected.delete(key);
+                              return { ...current, nutrients: LUPA_NUTRIENTS.map((item) => item.key).filter((item) => selected.has(item)) };
+                            })}
+                          />
+                          <FieldLabel htmlFor={`lupa-simulation-${key}`}>{label}</FieldLabel>
+                        </Field>
+                      ))}
+                    </FieldGroup>
+                  </>
+                ) : (
+                  <>
+                    <FieldDescription>A lupa da tabela usa os nutrientes identificados pelo cálculo nutricional.</FieldDescription>
+                    <div className="flex flex-wrap gap-2">{activeNutrients.map((key) => <Badge key={key} variant="secondary">{LUPA_NUTRIENTS.find((item) => item.key === key)?.label}</Badge>)}</div>
+                  </>
+                )}
+              </FieldSet>
 
               <Separator />
 
@@ -285,12 +353,41 @@ export function LupaEditor({
                 {!canManageTenantStyle ? <p className="text-xs text-muted-foreground">O padrão da organização exige permissão de Configurações.</p> : null}
               </FieldSet>
 
-              <Button onClick={handleSave} disabled={isPending || !hasApplicableLupa || !calculation.ok} className="w-full"><Save data-icon="inline-start" />{isPending ? "Salvando..." : scope === "tenant" ? "Salvar como padrão" : "Salvar nesta tabela"}</Button>
+              <Button onClick={handleSave} disabled={isPending || Boolean(simulation) || !hasApplicableLupa || !calculation.ok} className="w-full"><Save data-icon="inline-start" />{isPending ? "Salvando..." : scope === "tenant" ? "Salvar como padrão" : "Salvar nesta tabela"}</Button>
               <p className="text-center text-xs text-muted-foreground">A prévia é instantânea. A configuração só é persistida ao salvar.</p>
             </div>
           </aside>
 
           <main className="min-w-0">
+            {geometry && compositions.length > 0 && (
+              <FieldSet className="px-5 py-4">
+                <FieldLegend id="lupa-composition-title">Composição da lupa</FieldLegend>
+                <FieldDescription>A composição selecionada define a prévia, o desenho técnico e os arquivos baixados.</FieldDescription>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  spacing={2}
+                  value={geometry.composition}
+                  onValueChange={(value) => {
+                    const option = compositions.find((item) => item.geom.composition === value);
+                    if (!option) return;
+                    updatePreviewConfig((current) => ({ ...current, composition: option.geom.composition }));
+                  }}
+                  aria-labelledby="lupa-composition-title"
+                  className="grid w-full grid-cols-2 items-stretch md:grid-cols-3"
+                >
+                  {compositions.map(({ geom }) => (
+                    <ToggleGroupItem key={geom.composition} value={geom.composition} className="h-full min-h-28 w-full flex-col gap-2 whitespace-normal p-3">
+                      <div className="flex h-16 items-center" style={{ width: Math.min(96, 60 * geom.totalW / geom.totalH) }}>
+                        <LupaSvg geometry={geom} nutrients={nutrients} title="" />
+                      </div>
+                      <span>{LUPA_COMPOSITION_LABELS[geom.composition]}</span>
+                      <span className="text-xs text-muted-foreground">{format(geom.totalW)} × {format(geom.totalH)} mm</span>
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </FieldSet>
+            )}
             <Tabs defaultValue="preview" className="h-full gap-0">
               <div className="flex flex-col gap-3 border-b px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <TabsList variant="line" aria-label="Visualização da lupa">
@@ -313,7 +410,11 @@ export function LupaEditor({
                       <ToggleGroupItem value="fit">Ajustar à tela</ToggleGroupItem>
                     </ToggleGroup>
                     <Button variant="outline" size="sm" disabled={!geometry} onClick={() => handleSvgDownload("lupa")}><Download data-icon="inline-start" />SVG</Button>
-                    <Button variant="outline" size="sm" disabled={!geometry} onClick={() => geometry && downloadPng(buildLupaSvg(geometry, activeNutrients), geometry.totalW, geometry.totalH)}><ImageDown data-icon="inline-start" />PNG 600 dpi</Button>
+                    <Button variant="outline" size="sm" disabled={!geometry} onClick={() => {
+                      if (!geometry) return;
+                      void downloadPng(buildLupaSvg(geometry, nutrients), geometry.totalW, geometry.totalH, filenamePrefix + "lupa-rotulagem-frontal-600dpi.png")
+                        .catch(() => toast.error("Não foi possível baixar o PNG da lupa."));
+                    }}><ImageDown data-icon="inline-start" />PNG 600 dpi</Button>
                   </div>
                 </div>
 
@@ -325,11 +426,11 @@ export function LupaEditor({
                         style={previewMode === "proportional" ? { width: `${proportionalPreviewWidth}px` } : undefined}
                       >
                         <div className="elevation-raised rounded-lg bg-white p-5">
-                          <LupaSvg geometry={geometry} nutrients={activeNutrients} />
+                          <LupaSvg geometry={geometry} nutrients={nutrients} />
                         </div>
                       </div>
                     </div>
-                  ) : <EmptyCalculation calculation={calculation} />}
+                  ) : <EmptyCalculation calculation={calculation} simulation={Boolean(simulation)} />}
                 </div>
 
                 <div className="grid border-t sm:grid-cols-2 xl:grid-cols-3">
@@ -350,11 +451,14 @@ export function LupaEditor({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" disabled={!geometry} onClick={() => handleSvgDownload("technical")}><Download data-icon="inline-start" />SVG técnico</Button>
-                    <Button variant="outline" size="sm" disabled={!calculation.ok} onClick={() => downloadWorkbook(config, calculation, activeNutrients)}><FileSpreadsheet data-icon="inline-start" />Memorial XLSX</Button>
+                    <Button variant="outline" size="sm" disabled={!calculation.ok} onClick={() => {
+                      void downloadWorkbook(previewConfig, calculation, nutrients, Boolean(simulation))
+                        .catch(() => toast.error("Não foi possível baixar o memorial da lupa."));
+                    }}><FileSpreadsheet data-icon="inline-start" />Memorial XLSX</Button>
                   </div>
                 </div>
                 <div className="min-h-[38rem] overflow-auto bg-muted/25 p-4 sm:p-6 dark:bg-black/15">
-                  {geometry ? <div className="elevation-raised rounded-lg bg-white p-5"><LupaTechnicalSvg geometry={geometry} nutrients={activeNutrients} className="min-w-[58rem]" /></div> : <EmptyCalculation calculation={calculation} />}
+                  {geometry ? <div className="elevation-raised rounded-lg bg-white p-5"><LupaTechnicalSvg geometry={geometry} nutrients={nutrients} className="min-w-[58rem]" /></div> : <EmptyCalculation calculation={calculation} simulation={Boolean(simulation)} />}
                 </div>
               </TabsContent>
             </Tabs>
@@ -487,7 +591,7 @@ function EvidenceRow({ label, value }: { label: string; value: string }) {
   return <div className="flex items-baseline justify-between gap-3 border-b border-current/10 pb-1.5"><dt className="opacity-65">{label}</dt><dd className="text-right font-medium tabular-nums">{value}</dd></div>;
 }
 
-function EmptyCalculation({ calculation }: { calculation: LupaCalculation }) {
+function EmptyCalculation({ calculation, simulation }: { calculation: LupaCalculation; simulation: boolean }) {
   const optional = calculation.status === "optional";
   const notApplicable = calculation.status === "not-applicable";
   return (
@@ -495,7 +599,7 @@ function EmptyCalculation({ calculation }: { calculation: LupaCalculation }) {
       <div className="max-w-sm">
         {optional ? <Info className="mx-auto size-8 text-information" /> : <ScanSearch className="mx-auto size-8 text-muted-foreground" />}
         <p className="mt-3 text-sm font-medium">{optional ? "A lupa não é obrigatória" : notApplicable ? "Nenhuma lupa aplicável" : "Aguardando um dimensionamento válido"}</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{optional ? "O painel possui menos de 35 cm². Consulte a memória acima para ver a justificativa oficial." : notApplicable ? "A tabela não possui nutrientes classificados em alto teor." : "Revise altura e largura para continuar."}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{optional ? "O painel possui menos de 35 cm². Consulte a memória acima para ver a justificativa oficial." : notApplicable ? simulation ? "Selecione pelo menos um nutriente para simular a lupa." : "A tabela não possui nutrientes classificados em alto teor." : "Revise altura e largura para continuar."}</p>
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import {
   buildLupaSvg,
   calculateLupa,
   getActiveLupaNutrients,
+  getLupaCompositions,
   normalizeLupaStyleConfig,
 } from "./fop-lupa";
 
@@ -98,4 +99,48 @@ test("gera a prancha técnica com as cotas da malha construtiva", () => {
   assert.match(svg, /1,3Y/);
   assert.match(svg, /30°/);
   assert.match(svg, /ESPECIFICAÇÕES CONSTRUTIVAS/);
+});
+
+test("disponibiliza as composições correspondentes à quantidade de nutrientes", () => {
+  assert.deepEqual(getLupaCompositions(0), []);
+  assert.deepEqual(getLupaCompositions(1), ["column", "row"]);
+  assert.deepEqual(getLupaCompositions(2), ["column", "right-aligned", "two-plus-one", "one-plus-many", "row"]);
+  assert.deepEqual(getLupaCompositions(3), ["column", "right-aligned", "two-plus-two", "one-plus-many", "row"]);
+
+  const selected = { ...DEFAULT_LUPA_STYLE_CONFIG, composition: "two-plus-two" };
+  assert.equal(normalizeLupaStyleConfig(selected).composition, "two-plus-two");
+  assert.equal(normalizeLupaStyleConfig({ ...selected, composition: "inválido" }).composition, undefined);
+  assert.equal(calculateLupa(selected, ["sodio"]).geom?.composition, "column");
+});
+
+test("recalcula medidas e preserva o arranjo escolhido no vetor e no desenho técnico", () => {
+  const nutrients = getActiveLupaNutrients({ highSugar: true, highFat: true, highSodium: true });
+  const expected = [
+    ["column", 24.85, 38.69, 10.89],
+    ["right-aligned", 39.51, 24.37, 9],
+    ["two-plus-two", 47.59, 20.20, 10.84],
+    ["one-plus-many", 58.49, 16.77, 9],
+    ["row", 90.11, 10.66, 10.47],
+  ] as const;
+
+  for (const [composition, width, height, font] of expected) {
+    const result = calculateLupa({ ...DEFAULT_LUPA_STYLE_CONFIG, composition }, nutrients);
+    assert.ok(result.geom);
+    assert.equal(result.geom.composition, composition);
+    assert.equal(Number(result.geom.totalW.toFixed(2)), width);
+    assert.equal(Number(result.geom.totalH.toFixed(2)), height);
+    assert.equal(result.geom.fontPt, font);
+
+    const svg = buildLupaSvg(result.geom, nutrients);
+    const technical = buildDimensionedLupaSvg(result.geom, nutrients);
+    assert.ok(svg.includes(`width="${result.geom.totalW.toFixed(3)}mm"`));
+    assert.ok(technical.includes(svg.slice(svg.indexOf(">") + 1, -"</svg>".length)));
+    assert.match(technical, /Composição/);
+  }
+});
+
+test("não gera desenho com medida incompleta", () => {
+  const result = calculateLupa({ ...DEFAULT_LUPA_STYLE_CONFIG, panelWidth: 0 }, ["sodio"]);
+  assert.equal(result.status, "invalid");
+  assert.equal(result.geom, null);
 });
