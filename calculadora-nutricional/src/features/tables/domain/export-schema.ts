@@ -74,6 +74,8 @@ const commonExportFields = {
   per100g: nutrientsSchema.partial().default({}),
   perPortion: nutrientsSchema.partial().default({}),
   portionSize: z.number().finite().positive().max(100_000),
+  portionUnit: z.enum(["g", "ml"]).optional(),
+  referenceUnit: z.enum(["g", "ml"]).optional(),
   householdMeasure: boundedText(120).default("medida caseira"),
   popGroup: z.enum(populationGroupValues).default(POPULATION_GROUPS.ADULTS),
   isSupplement: z.boolean().default(false),

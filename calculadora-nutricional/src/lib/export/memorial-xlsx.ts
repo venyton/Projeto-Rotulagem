@@ -103,7 +103,7 @@ function addFooter(sheet: ExcelJS.Worksheet, lastColumn: number) {
 }
 
 function addNutritionTable(sheet: ExcelJS.Worksheet, data: MemorialDocumentData) {
-    header(sheet.addRow(["Nutriente", "Un.", "Receita total", "Por 100 g/ml", "Porção", "%VD*"]));
+    header(sheet.addRow(["Nutriente", "Un.", "Receita total", "Por 100 " + (data.referenceUnit ?? data.portionUnit), "Porção", "%VD*"]));
     data.values.forEach((value, index) => {
         const row = sheet.addRow([
             value.label,
@@ -135,7 +135,7 @@ export async function createMemorialXlsx(data: MemorialDocumentData) {
         ["Versão do cálculo", text(data.calculationVersion || "")],
         ["Categoria regulatória", text(data.regulatoryCategory)],
         ["Grupo populacional", text(data.populationGroup)],
-        ["Base de cálculo", `100 ${data.portionUnit || "g"} e porção`],
+        ["Base de cálculo", `100 ${data.referenceUnit ?? data.portionUnit ?? "g"} e porção`],
     ]);
 
     section(sheet, "02 • PARÂMETROS UTILIZADOS", 7);
@@ -144,7 +144,8 @@ export async function createMemorialXlsx(data: MemorialDocumentData) {
         ["Medida caseira", text(data.householdMeasure)],
         ["Conteúdo da embalagem", text(data.netContent)],
         ["Porções por embalagem", text(data.servingsPerPackage)],
-        ["Massa total considerada", `${formatNumber(data.totalWeight)} ${data.portionUnit || "g"}`],
+        ["Massa total considerada", formatNumber(data.totalWeight) + " g"],
+        ...(data.liquidDensity == null ? [] : [["Densidade do líquido", formatNumber(data.liquidDensity) + " g/mL"] as [string, string]]),
         ["Data de geração", data.generatedAt.toLocaleString("pt-BR")],
         ["Responsável pela geração", text(data.preparedBy || "")],
     ]);
@@ -170,7 +171,7 @@ export async function createMemorialXlsx(data: MemorialDocumentData) {
         const componentRow = sheet.addRow([component.name, `Fonte: ${component.source}`, `Quantidade: ${component.quantityExact?.replace(".", ",") ?? formatNumber(component.quantity)} g`, `Percentual: ${formatNumber(component.percentage)}%`]);
         componentRow.font = { name: "Aptos", size: 10, bold: true, color: { argb: COLORS.darkNavy } };
         componentRow.fill = { type: "pattern", pattern: "solid", fgColor: { argb: COLORS.paleBlue } };
-        header(sheet.addRow(["Nutriente", "Un.", "Composição / 100 g", "Contribuição / 100 g", "Contribuição / porção", "", ""]));
+        header(sheet.addRow(["Nutriente", "Un.", "Composição / 100 g", "Contribuição / 100 " + (data.referenceUnit ?? data.portionUnit), "Contribuição / porção", "", ""]));
         component.composition.forEach((item, index) => {
             const row = sheet.addRow([
                 item.label,
@@ -186,7 +187,7 @@ export async function createMemorialXlsx(data: MemorialDocumentData) {
     }
 
     section(sheet, "05 • CONTRIBUIÇÃO DE VITAMINAS E MINERAIS", 7);
-    header(sheet.addRow(["Nutriente", "Un.", "Fonte na formulação", "Teor da fonte / 100 g", "Qtd. da fonte / formulação", "Contribuição / 100 g", "Contribuição / porção"]));
+    header(sheet.addRow(["Nutriente", "Un.", "Fonte na formulação", "Teor da fonte / 100 g", "Qtd. da fonte / formulação", "Contribuição / 100 " + (data.referenceUnit ?? data.portionUnit), "Contribuição / porção"]));
     const coreLabels = new Set(MEMORIAL_CORE_NUTRIENTS.map((item) => item.label));
     const microRows = data.components.flatMap((component) => component.composition.flatMap((item, index) => {
         if (coreLabels.has(item.label)) return [];
@@ -208,7 +209,7 @@ export async function createMemorialXlsx(data: MemorialDocumentData) {
     section(sheet, "07 • OBSERVAÇÕES E CRITÉRIOS DE EMISSÃO", 7);
     keyValueRows(sheet, [
         ...(data.manualMicronutrients?.length ? [["Valores informados manualmente", data.manualMicronutrients.map((item) => `${item.label} (${item.unit})`).join(", ")] as [string, string]] : []),
-        ...(data.preparation ? [["Produto preparado", "Os valores por 100 g referem-se ao produto preparado; os valores por porção referem-se ao pó declarado. Os ingredientes adicionados no preparo não compõem essa porção."] as [string, string]] : []),
+        ...(data.preparation ? [["Produto preparado", "Os valores por 100 " + (data.referenceUnit ?? "g") + " referem-se ao produto preparado; os valores por porção referem-se ao pó declarado. Os ingredientes adicionados no preparo não compõem essa porção."] as [string, string]] : []),
         ["Arredondamento", "O cálculo bruto é preservado; a apresentação regulatória é aplicada na tabela nutricional final."],
         ["Revisão", "Confira as fontes, os dados e os resultados antes de usar o rótulo. A validação do produto e da rotulagem é responsabilidade do usuário ou da organização responsável."],
     ]);

@@ -108,7 +108,7 @@ function valueByLabel(data: MemorialDocumentData, label: string) {
 }
 
 function nutritionRows(sheet: ExcelJS.Worksheet, data: MemorialDocumentData) {
-    header(sheet.addRow(["Nutriente", "Unidade", "100 g/ml", "Porção", "%VD*"]));
+    header(sheet.addRow(["Nutriente", "Unidade", "100 " + (data.referenceUnit ?? data.portionUnit), "Porção", "%VD*"]));
     data.values.forEach((value, index) => {
         const row = sheet.addRow([
             value.label,
@@ -153,7 +153,7 @@ export async function createTechnicalSheetXlsx(data: MemorialDocumentData) {
             section(sheet, sheet.rowCount + 2, sections[key].label, 5);
             if (key === "nutrition") {
                 keyValueRows(sheet, [["Porções por embalagem", text(data.servingsPerPackage)], ["Porção", `${formatNumber(data.portionSize)} ${data.portionUnit || "g"}`], ["Medida caseira", text(data.householdMeasure)]]);
-                header(sheet.addRow(data.showDailyValue === false ? ["Nutriente", "Unidade", "100 g/ml", "Porção"] : ["Nutriente", "Unidade", "100 g/ml", "Porção", "%VD*"]));
+                header(sheet.addRow(data.showDailyValue === false ? ["Nutriente", "Unidade", "100 " + (data.referenceUnit ?? data.portionUnit), "Porção"] : ["Nutriente", "Unidade", "100 " + (data.referenceUnit ?? data.portionUnit), "Porção", "%VD*"]));
                 data.values.forEach((value, index) => bodyBorder(sheet.addRow(data.showDailyValue === false
                     ? [value.label, value.unit, value.display100 ?? formatNumber(value.per100), value.displayPortion ?? formatNumber(value.perPortion)]
                     : [value.label, value.unit, value.display100 ?? formatNumber(value.per100), value.displayPortion ?? formatNumber(value.perPortion), value.dailyValuePercent || "-"]), index % 2 === 1));
@@ -279,7 +279,7 @@ export async function createTechnicalSheetXlsx(data: MemorialDocumentData) {
     const system = workbook.addWorksheet("Dados do Sistema");
     setupSheet(system, [34, 24, 24, 14]);
     title(system, "DADOS DO SISTEMA  |  VALORES CONSOLIDADOS", 4);
-    const systemHeader = system.addRow(["CAMPO", "100 g / DADO", "PORÇÃO", "%VD"]);
+    const systemHeader = system.addRow(["CAMPO", "100 " + (data.referenceUnit ?? data.portionUnit) + " / DADO", "PORÇÃO", "%VD"]);
     header(systemHeader);
     const rows = [
         ["Título do produto", data.title, "", ""],

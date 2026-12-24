@@ -8,7 +8,8 @@ import { ModuleGateMessage } from "@/features/saas/components/ModuleGateMessage"
 import { SAAS_MODULES } from "@/features/saas/domain/modules";
 import { contextHasModuleAccess, getCurrentSaaSContext } from "@/features/saas/services/entitlements";
 import { canManageOrganizationSettings } from "@/features/settings/services/organization-settings";
-import { checkFOP, inferFopFoodType, type FOPFoodType } from "@/features/tables/domain/anvisa";
+import { checkFOP, type FOPFoodType } from "@/features/tables/domain/anvisa";
+import { MISSING_LIQUID_DENSITY, parseLiquidDensity, resolveLabelReferenceUnit } from "@/features/tables/domain/units";
 import { getActiveLupaNutrients } from "@/features/tables/domain/fop-lupa";
 import {
   applyManualMicronutrientOverrides,
@@ -83,7 +84,7 @@ export default async function LupaPage(props: { params: Promise<{ id: string }> 
       id: true,
       title: true,
       portion: true,
-      householdMeasure: true,
+      uom: true,
       uiState: true,
       items: {
         select: {
@@ -108,6 +109,12 @@ export default async function LupaPage(props: { params: Promise<{ id: string }> 
   if (!table) redirect("/dashboard/tables");
 
   const uiState = readUiState(table.uiState);
+  const referenceUnit = resolveLabelReferenceUnit(table.uom, uiState);
+  const manualPreparedReference = uiState.fopReferenceMode === "prepared" && uiState.enablePreparationSimulator !== true;
+  const fopFoodType: FOPFoodType = manualPreparedReference && (uiState.fopFoodType === "solid" || uiState.fopFoodType === "liquid")
+    ? uiState.fopFoodType
+    : referenceUnit === "ml" ? "liquid" : "solid";
+  const gramsPerReferenceUnit = referenceUnit === "ml" ? parseLiquidDensity(uiState.liquidDensity) : 1;
   const ingredients: SelectedIngredient[] = table.items.map((item) => ({
     quantity: item.quantity,
     isAddedSugar: item.isAddedSugar,
@@ -128,9 +135,10 @@ export default async function LupaPage(props: { params: Promise<{ id: string }> 
       powderBatchWeight: preparationPowderBatch,
       readyPortionSize: preparationReadyPortion,
       finalYield: preparationYield,
+      preparedGramsPerUnit: gramsPerReferenceUnit ?? 1,
       preparationInstructions: stringValue(uiState.preparationInstructions),
     })
-    : calculateRecipe(ingredients, table.portion);
+    : calculateRecipe(ingredients, table.portion, [], "general-food", gramsPerReferenceUnit ?? 1);
   const calculation = applyManualMicronutrientOverrides(baseCalculation, uiState.manualMicronutrients, table.portion);
   const fopReferenceMode = uiState.fopReferenceMode === "prepared" ? "prepared" : "as-sold";
   const reference = fopReferenceMode === "prepared" && !enablePreparationSimulator
@@ -140,11 +148,8 @@ export default async function LupaPage(props: { params: Promise<{ id: string }> 
       sodium: numberValue(uiState.preparedSodium),
     }
     : calculation.per100g;
-  const fopFoodType: FOPFoodType = uiState.fopFoodType === "liquid" || uiState.fopFoodType === "solid"
-    ? uiState.fopFoodType
-    : inferFopFoodType(table.householdMeasure);
   const blockedByProfile = uiState.complianceProfile === "bottled-water" || uiState.complianceProfile === "annex-xvi";
-  const activeNutrients = blockedByProfile ? [] : getActiveLupaNutrients(checkFOP(reference, fopFoodType));
+  const activeNutrients = blockedByProfile || gramsPerReferenceUnit === null ? [] : getActiveLupaNutrients(checkFOP(reference, fopFoodType));
 
   return (
     <div className="app-page flex flex-col gap-6">
@@ -153,7 +158,9 @@ export default async function LupaPage(props: { params: Promise<{ id: string }> 
         <Alert>
           <ScanSearch />
           <AlertTitle>Sem lupa ativa nesta tabela</AlertTitle>
-          <AlertDescription>Você pode revisar a classificação e os cálculos no editor da tabela. Nenhuma configuração salvará uma lupa quando ela não for aplicável.</AlertDescription>
+          <AlertDescription>{gramsPerReferenceUnit === null
+            ? MISSING_LIQUID_DENSITY
+            : "Revise a classificação e os cálculos no editor da tabela se precisar alterar o resultado."}</AlertDescription>
         </Alert>
       ) : null}
       <LupaEditor

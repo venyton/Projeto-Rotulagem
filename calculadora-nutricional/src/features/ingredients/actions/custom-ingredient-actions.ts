@@ -17,7 +17,7 @@ import type { Prisma } from "@prisma/client";
 import { consumeRequestRateLimit, getRequestRateLimit } from "@/lib/security/request-rate-limit";
 import { isDatabaseId } from "@/lib/validation/identifiers";
 import { parseOptionalNutrientNumber } from "@/features/ingredients/domain/ingredient-nutrient-input";
-import { energyCompositionSchema } from "@/features/tables/domain/energy-composition";
+import { energyCompositionIssues, energyCompositionSchema } from "@/features/tables/domain/energy-composition";
 import {
     customIngredientSearchDtoSelect,
     ingredientDtoSelect,
@@ -39,15 +39,26 @@ function optionalNumber(formData: FormData, key: string) {
     return parseOptionalNutrientNumber(formData.get(key));
 }
 
-function readEnergyComposition(formData: FormData) {
+function readEnergyComposition(formData: FormData, nutrients: { carbs: number; fiber: number }) {
     const raw = formData.get("energyComposition");
-    if (raw === null) return { value: undefined };
-    if (typeof raw !== "string" || raw.length > 5000) return { error: true };
+    const requiredAnswer = "Selecione a situação dos componentes com fator energético específico.";
+    if (raw === null) return { error: requiredAnswer };
+    if (typeof raw !== "string" || raw.length > 5000) return { error: "Composição energética inválida." };
     try {
         const parsed = energyCompositionSchema.safeParse(JSON.parse(raw));
-        return parsed.success ? { value: parsed.data } : { error: true };
+        const answer = formData.get("energyCompositionStatus");
+        if (!parsed.success || parsed.data.status !== answer) return { error: requiredAnswer };
+        const value = parsed.data;
+        if (value.solubleFiber !== undefined && value.solubleFiber > nutrients.fiber) {
+            return { error: "A fibra alimentar solúvel deve ser menor ou igual à fibra alimentar total." };
+        }
+        if (value.status === "present") {
+            const issues = energyCompositionIssues(value, nutrients.carbs, value.solubleFiber ?? (nutrients.fiber === 0 ? 0 : null));
+            if (issues.length) return { error: issues.join(" ") };
+        }
+        return { value };
     } catch {
-        return { error: true };
+        return { error: "Composição energética inválida." };
     }
 }
 
@@ -123,11 +134,8 @@ export async function createCustomIngredient(prevState: unknown, formData: FormD
     const customNutrientsResult = parseCustomNutrients(formData.get("customNutrients"));
     if (customNutrientsResult.error) return { error: "Nutrientes personalizados inválidos" };
     const customNutrients = customNutrientsResult.value;
-    const energyComposition = readEnergyComposition(formData);
-    if (energyComposition.error) return { error: "Composição energética inválida" };
-    if (energyComposition.value?.solubleFiber !== undefined && energyComposition.value.solubleFiber > nutrientPayload.fiber) {
-        return { error: "A fibra alimentar solúvel deve ser menor ou igual à fibra alimentar total." };
-    }
+    const energyComposition = readEnergyComposition(formData, nutrientPayload);
+    if (energyComposition.error) return { error: energyComposition.error };
     if (!name) return { error: "Nome é obrigatório" };
 
     const requestLimit = await consumeRequestRateLimit(
@@ -213,11 +221,8 @@ export async function updateCustomIngredient(id: string, prevState: unknown, for
     const customNutrientsResult = parseCustomNutrients(formData.get("customNutrients"));
     if (customNutrientsResult.error) return { error: "Nutrientes personalizados inválidos" };
     const customNutrients = customNutrientsResult.value;
-    const energyComposition = readEnergyComposition(formData);
-    if (energyComposition.error) return { error: "Composição energética inválida" };
-    if (energyComposition.value?.solubleFiber !== undefined && energyComposition.value.solubleFiber > nutrientPayload.fiber) {
-        return { error: "A fibra alimentar solúvel deve ser menor ou igual à fibra alimentar total." };
-    }
+    const energyComposition = readEnergyComposition(formData, nutrientPayload);
+    if (energyComposition.error) return { error: energyComposition.error };
     if (!name) return { error: "Nome é obrigatório" };
 
     const requestLimit = await consumeRequestRateLimit(

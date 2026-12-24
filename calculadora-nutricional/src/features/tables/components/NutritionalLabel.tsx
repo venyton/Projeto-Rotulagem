@@ -16,18 +16,16 @@ import {
 } from "@/features/tables/domain/anvisa";
 
 export interface NutritionalLabelProps {
-    per100g: CalculatedNutrients;
-    perPortion: CalculatedNutrients;
+    per100g: Partial<CalculatedNutrients>;
+    perPortion: Partial<CalculatedNutrients>;
     portionSize: number;
+    portionUnit?: "g" | "ml";
+    referenceUnit?: "g" | "ml";
     householdMeasure: string;
     servingsPerPackage?: string;
     popGroup: PopGroup;
     selectedNutrients: string[];
-    extraConstituents?: Array<{
-        name: string;
-        amount: string;
-        unit: string;
-    }>;
+    extraConstituents?: Array<{ name?: string }>;
     showDailyValue?: boolean;
     isSupplement?: boolean;
     fop?: {
@@ -122,7 +120,7 @@ const OPTIONAL_INDENT_LEVELS: Partial<Record<(typeof ANNEX_XI_OPTIONAL_ORDER)[nu
 };
 const MICRONUTRIENT_BY_NAME = new Map(MICRONUTRIENTS.map((item) => [item.name, item]));
 
-const getNutrientValue = (nutrients: CalculatedNutrients, key: NutrientKey) => (nutrients[key] as number) || 0;
+const getNutrientValue = (nutrients: Partial<CalculatedNutrients>, key: NutrientKey) => (nutrients[key] as number) || 0;
 
 const getVdrValue = (vdr: VdrValues, key: NutrientKey): number | null | undefined => {
     if (key in vdr) {
@@ -143,7 +141,7 @@ const getVdReference = (vdr: VdrValues, key: NutrientKey) => {
     return getVdrValue(vdr, key) ?? null;
 };
 
-const getAnnexIvValues = (nutrients: CalculatedNutrients) => (
+const getAnnexIvValues = (nutrients: Partial<CalculatedNutrients>) => (
     Object.fromEntries(
         ANNEX_IV_KEYS.map((key) => [key, getNutrientValue(nutrients, key)])
     ) as Record<AnnexIvNutrientKey, number>
@@ -218,6 +216,8 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
     per100g,
     perPortion,
     portionSize,
+    portionUnit = "g",
+    referenceUnit = portionUnit,
     householdMeasure,
     servingsPerPackage,
     popGroup,
@@ -366,7 +366,11 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
     baseRows.splice(lastFatRowIndex + 1, 0, ...fatDetailRows);
     baseRows.push(...remainingOptionalRows);
 
-    const extras = arrangeAnnexXiExtras(selectedConstituentRows(extraConstituents, per100g, perPortion));
+    const extras = arrangeAnnexXiExtras(selectedConstituentRows(
+        extraConstituents,
+        { customNutrients: per100g.customNutrients ?? {} },
+        { customNutrients: perPortion.customNutrients ?? {} },
+    ));
     const makeExtraRow = (item: (typeof extras.remaining)[number], indentLevel?: IndentLevel): NutritionalRow => {
         const format = (value: number | undefined) => value === undefined ? "-" : formatOptionalNutrient(value, item.unit || "g");
         return {
@@ -391,10 +395,11 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
     }
 
     const isLinearPreview = previewType === "LINEAR";
-    const portionHeader = `${portionSize} g`;
+    const portionHeader = portionSize + " " + portionUnit;
+    const referenceHeader = "100 " + referenceUnit;
     const servingsHeader = servingsPerPackage?.trim() || "-";
     const declarationSeparatorStyle = { borderTop: "4px solid #000000" };
-    const linearBase = showDailyValue ? `Por 100 g ou ml (${portionHeader}, % VD*):` : `Por 100 g ou ml (${portionHeader}):`;
+    const linearBase = showDailyValue ? `Por ${referenceHeader} (${portionHeader}, % VD*):` : `Por ${referenceHeader} (${portionHeader}):`;
     const linearText = baseRows
         .map((r) => {
             const vd = showDailyValue && r.vdPortion ? `, ${r.vdPortion}%` : "";
@@ -462,7 +467,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                         <thead>
                             <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                             </tr>
@@ -483,11 +488,11 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                         <thead>
                             <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                             </tr>
@@ -520,11 +525,11 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                             <thead>
                                 <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                     <th className="py-[3px] text-left"></th>
-                                    <th className="py-[3px] px-2 text-center">100 g</th>
+                                    <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                     <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                     {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                                     <th className="py-[3px] text-left"></th>
-                                    <th className="py-[3px] px-2 text-center">100 g</th>
+                                    <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                     <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                     {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                                 </tr>
@@ -556,7 +561,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                         <thead>
                             <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -572,7 +577,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                         <thead>
                             <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                             </tr>
                         </thead>
@@ -606,7 +611,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                         <thead>
                             <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g**</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}**</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                             </tr>
@@ -642,10 +647,10 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                             </tr>
                             <tr className="border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                             </tr>
@@ -720,7 +725,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                             <thead>
                                 <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                     <th className="py-[3px] text-left font-bold"></th>
-                                    <th className="py-[3px] px-2 text-center font-bold whitespace-nowrap">100 g</th>
+                                    <th className="py-[3px] px-2 text-center font-bold whitespace-nowrap">{referenceHeader}</th>
                                     <th className="py-[3px] px-2 text-center font-bold whitespace-nowrap">{portionHeader}</th>
                                     {showDailyValue && <th className="py-[3px] px-2 text-center font-bold whitespace-nowrap">% VD*</th>}
                                 </tr>
@@ -739,7 +744,7 @@ export const NutritionalLabel: React.FC<NutritionalLabelProps> = ({
                         <thead>
                             <tr className="font-bold text-[11px] border-b" style={{ borderColor: "#000000" }}>
                                 <th className="py-[3px] text-left"></th>
-                                <th className="py-[3px] px-2 text-center">100 g</th>
+                                <th className="py-[3px] px-2 text-center">{referenceHeader}</th>
                                 <th className="py-[3px] px-2 text-center">{portionHeader}</th>
                                 {showDailyValue && <th className="py-[3px] px-2 text-center">% VD*</th>}
                             </tr>

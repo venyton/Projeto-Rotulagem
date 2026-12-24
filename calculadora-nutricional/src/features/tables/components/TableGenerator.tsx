@@ -3,6 +3,9 @@
 import { EXTRA_CONSTITUENTS, constituentKey, constituentLabel, includeHistoricalConstituents, reconcileHistoricalConstituents } from "@/features/tables/domain/extra-constituents";
 
 import React, { useState, useEffect } from "react";
+import BigNumber from "bignumber.js";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { MISSING_LIQUID_DENSITY, parseLiquidDensity, resolveLabelReferenceUnit, type LabelBasisUnit } from "@/features/tables/domain/units";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { InspectIngredientDialog } from "@/features/ingredients/components/InspectIngredientDialog";
@@ -10,16 +13,17 @@ import { IngredientSelector } from "@/features/ingredients/components/Ingredient
 import { IngredientQuantityInput } from "@/features/tables/components/IngredientQuantityInput";
 import { EnergyCompositionReview } from "@/features/tables/components/EnergyCompositionReview";
 import { TotalSugarsReview } from "@/features/tables/components/TotalSugarsReview";
+import { exportBodySchema, type ExportBodyInput } from "@/features/tables/domain/export-schema";
 import { decimalText } from "@/features/tables/domain/decimal-display";
 import { OpenFoodFactsImporter } from "@/features/open-food-facts/components/OpenFoodFactsImporter";
 import {
     SelectedIngredient,
-    PreparedProductCalculation,
     calculateRecipe,
     calculatePreparedProduct,
     getEnergyCalculationIssues,
     getReviewedEnergyIssues,
     getIngredientTotalSugars,
+    getTotalSugarsIssue,
     getTotalSugarsIssues,
     isEnergyConstituent,
     CalculatedNutrients,
@@ -39,7 +43,7 @@ import {
     isSpecificPopulationGroup,
     normalizePopulationGroupForScenario,
 } from "@/features/tables/domain/constants";
-import { checkFOP, inferFopFoodType, type FOPFoodType } from "@/features/tables/domain/anvisa";
+import { checkFOP, type FOPFoodType } from "@/features/tables/domain/anvisa";
 import type { IngredientDto } from "@/features/ingredients/domain/ingredient-dto";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
@@ -193,6 +197,8 @@ type TableUiState = {
     enableStrictCompliance?: boolean;
     complianceProfile?: ComplianceProfile;
     fopFoodType?: FOPFoodType;
+    productFoodType?: FOPFoodType;
+    liquidDensity?: number | null;
     fopReferenceMode?: FopReferenceMode;
     preparedSugarAdded?: number;
     preparedFatSat?: number;
@@ -288,6 +294,12 @@ function parseDecimalInput(value: string) {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function formatFormulaNumber(value: number, fractionDigits: number) {
+    const minimum = 10 ** -fractionDigits;
+    const format = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: fractionDigits });
+    return value > 0 && value < minimum ? "< " + format.format(minimum) : format.format(value);
+}
+
 function formatWeight(value: number) {
     if (!Number.isFinite(value) || value === 0) return "0";
     if (Math.abs(value) < 0.001) return decimalText(value);
@@ -331,6 +343,7 @@ interface TableGeneratorProps {
         id: string;
         title: string;
         portionSize: number;
+        uom?: LabelBasisUnit;
         householdMeasure: string;
         popGroup: string;
         ingredients: SelectedIngredient[];
@@ -427,10 +440,19 @@ export function TableGenerator({
     const [enableFopLupa, setEnableFopLupa] = useState(savedUiState.enableFopLupa ?? true);
     const [enableStrictCompliance, setEnableStrictCompliance] = useState(savedUiState.enableStrictCompliance ?? true);
     const [complianceProfile, setComplianceProfile] = useState<ComplianceProfile>(savedUiState.complianceProfile || "general");
-    const [fopFoodType, setFopFoodType] = useState<FOPFoodType>(
-        savedUiState.fopFoodType || inferFopFoodType(initialMeasure)
+    const initialReferenceUnit = resolveLabelReferenceUnit(initialData?.uom, savedUiState);
+    const [productFoodType, setProductFoodType] = useState<FOPFoodType>(initialReferenceUnit === "ml" ? "liquid" : "solid");
+    const [manualPreparedFoodType, setManualPreparedFoodType] = useState<FOPFoodType>(
+        savedUiState.fopReferenceMode === "prepared" && savedUiState.fopFoodType ? savedUiState.fopFoodType : "liquid",
     );
+    const [liquidDensityInput, setLiquidDensityInput] = useState(() => String(parseLiquidDensity(savedUiState.liquidDensity) ?? ""));
+    const liquidDensity = parseLiquidDensity(liquidDensityInput);
+    const referenceUnit: LabelBasisUnit = productFoodType === "liquid" ? "ml" : "g";
+    const portionUnit: LabelBasisUnit = enablePreparationSimulator ? "g" : referenceUnit;
+    const gramsPerReferenceUnit = referenceUnit === "ml" ? liquidDensity : 1;
     const [fopReferenceMode, setFopReferenceMode] = useState<FopReferenceMode>(savedUiState.fopReferenceMode || "as-sold");
+    const useManualPreparedReference = fopReferenceMode === "prepared" && !enablePreparationSimulator;
+    const fopFoodType = useManualPreparedReference ? manualPreparedFoodType : productFoodType;
     const [preparedSugarAdded, setPreparedSugarAdded] = useState<number>(savedUiState.preparedSugarAdded || 0);
     const [preparedFatSat, setPreparedFatSat] = useState<number>(savedUiState.preparedFatSat || 0);
     const [preparedSodium, setPreparedSodium] = useState<number>(savedUiState.preparedSodium || 0);
@@ -458,6 +480,7 @@ export function TableGenerator({
     const [saving, setSaving] = useState(false);
     const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
     const [exportingFiles, setExportingFiles] = useState(false);
+    const [imageExportData, setImageExportData] = useState<ExportBodyInput | null>(null);
     const [exitDialogOpen, setExitDialogOpen] = useState(false);
     const [pendingExitUrl, setPendingExitUrl] = useState<string | null>(null);
     const suppressBeforeUnloadRef = React.useRef(false);
@@ -469,12 +492,6 @@ export function TableGenerator({
     const [selectedGroup, setSelectedGroup] = useState<string>(initialData?.suggestedFoodGroup || savedUiState.selectedGroup || "");
     const [selectedProduct, setSelectedProduct] = useState<string>(initialData?.suggestedProduct || savedUiState.selectedProduct || "");
 
-    const [result, setResult] = useState<{
-        per100g: CalculatedNutrients;
-        perPortion: CalculatedNutrients;
-        totalWeight?: number;
-        memorial?: PreparedProductCalculation["memorial"];
-    } | null>(null);
     const tableUiStorageKey = React.useMemo(
         () => (tableId ? `table-generator-ui:${tableId}` : ""),
         [tableId]
@@ -557,6 +574,8 @@ export function TableGenerator({
         enableStrictCompliance,
         complianceProfile,
         fopFoodType,
+        productFoodType,
+        liquidDensity,
         fopReferenceMode,
         preparedSugarAdded,
         preparedFatSat,
@@ -582,6 +601,37 @@ export function TableGenerator({
     const preparationTotalBeforeHeat = preparationPowderBatch + preparationIngredientsWeight;
     const preparationLoss = Math.max(0, preparationTotalBeforeHeat - preparationYield);
     const preparationLossPercent = preparationTotalBeforeHeat > 0 ? (preparationLoss / preparationTotalBeforeHeat) * 100 : 0;
+
+    const historicalConstituents = React.useMemo(() => reconcileHistoricalConstituents(
+        extraConstituents,
+        (enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients).map(({ ingredient }) => ingredient.customNutrients),
+        enablePreparationSimulator,
+    ), [extraConstituents, enablePreparationSimulator, ingredients, preparationIngredients]);
+    const result = React.useMemo<{
+        per100g: CalculatedNutrients;
+        perPortion: CalculatedNutrients;
+        totalWeight: number;
+        memorial?: ReturnType<typeof calculatePreparedProduct>["memorial"];
+    } | null>(() => {
+        if (gramsPerReferenceUnit === null) return null;
+        if (enablePreparationSimulator) {
+            const powderPortion = preparationPowderPortion || portionSize;
+            const calculated = calculatePreparedProduct({
+                powderIngredients: ingredients,
+                preparationIngredients,
+                powderPortionSize: powderPortion,
+                powderBatchWeight: preparationPowderBatch,
+                readyPortionSize: preparationReadyPortion,
+                finalYield: preparationYield,
+                preparedGramsPerUnit: gramsPerReferenceUnit,
+                preparationInstructions,
+                category: regulatoryCategory,
+            });
+            return applyManualMicronutrientOverrides(calculated, manualMicronutrients, powderPortion);
+        }
+        const calculated = calculateRecipe(ingredients, portionSize, historicalConstituents.accepted, regulatoryCategory, gramsPerReferenceUnit);
+        return includeHistoricalConstituents(applyManualMicronutrientOverrides(calculated, manualMicronutrients, portionSize), historicalConstituents.accepted, portionSize);
+    }, [enablePreparationSimulator, gramsPerReferenceUnit, historicalConstituents, ingredients, manualMicronutrients, portionSize, preparationIngredients, preparationInstructions, preparationPowderBatch, preparationPowderPortion, preparationReadyPortion, preparationYield, regulatoryCategory]);
 
     const preparedReference = React.useMemo(
         () => ({
@@ -610,19 +660,17 @@ export function TableGenerator({
     const requiresIodizedSaltStatement = complianceRules.requiresIodizedSaltStatement;
     const requiresFlourStatement = complianceRules.requiresFlourStatement;
     const showDailyValue = shouldShowDailyValue(regulatoryCategory);
-    const historicalConstituents = React.useMemo(() => reconcileHistoricalConstituents(
-        extraConstituents,
-        (enablePreparationSimulator ? [...ingredients, ...preparationIngredients] : ingredients).map(({ ingredient }) => ingredient.customNutrients),
-        enablePreparationSimulator,
-    ), [extraConstituents, enablePreparationSimulator, ingredients, preparationIngredients]);
-    const formulationWeight = ingredients.reduce((total, item) => total + (item.quantity || 0), 0);
-    const formulaGap = Math.abs(100 - formulationWeight) < 1e-9 ? 0 : 100 - formulationWeight;
+    const formulationWeight = ingredients.reduce(
+        (total, item) => total.plus(item.quantity > 0 ? item.quantityExact ?? item.quantity : 0),
+        new BigNumber(0),
+    );
     const hasCompleteFormula = ingredients.length > 0 && ingredients.every((item) => item.quantity > 0);
     const generationBlocker = ingredients.length === 0
         ? "Adicione pelo menos um ingrediente."
         : !hasCompleteFormula
             ? "Informe a quantidade de todos os ingredientes."
-            : portionSize > 0 ? null : "Informe uma porção válida nos dados do produto.";
+            : portionSize <= 0 ? "Informe uma porção válida nos dados do produto."
+                : gramsPerReferenceUnit === null ? MISSING_LIQUID_DENSITY : null;
     const ingredientEnergyIssues = (item: SelectedIngredient) => {
         const entries = [{ ...item, quantity: item.quantity > 0 ? item.quantity : 1 }];
         const prefix = item.ingredient.name + ": ";
@@ -643,6 +691,12 @@ export function TableGenerator({
     );
     const exportIssues = [...new Set([...energyIssues, ...totalSugarsIssues])];
     const exportBlocked = exportIssues.length > 0;
+    const formulaRows = ingredients.map(item => ({
+        item,
+        energyIssues: ingredientEnergyIssues(item),
+        sugarIssue: getTotalSugarsIssue(item),
+    }));
+    const formulaReviewCount = formulaRows.filter(row => row.energyIssues.length > 0 || row.sugarIssue).length;
 
     const fopStatus = fopReference ? checkFOP(fopReference, fopFoodType) : null;
     const hasFopSeal = !!(fopStatus && (fopStatus.highSugar || fopStatus.highFat || fopStatus.highSodium));
@@ -1100,46 +1154,12 @@ export function TableGenerator({
     }, [individualPackagePortion, useIndividualPackagePortion]);
 
     useEffect(() => {
-        if (enablePreparationSimulator) {
-            const powderPortion = preparationPowderPortion > 0 ? preparationPowderPortion : portionSize;
-            const res = calculatePreparedProduct({
-                powderIngredients: ingredients,
-                preparationIngredients,
-                powderPortionSize: powderPortion,
-                powderBatchWeight: preparationPowderBatch,
-                readyPortionSize: preparationReadyPortion,
-                finalYield: preparationYield,
-                preparationInstructions,
-                category: regulatoryCategory,
-            });
-            setResult(applyManualMicronutrientOverrides(res, manualMicronutrients, portionSize));
-            if (powderPortion > 0 && Math.abs(portionSize - powderPortion) > 0.0001) {
-                setPortionSize(powderPortion);
-            }
-            if (fopReferenceMode !== "prepared") {
-                setFopReferenceMode("prepared");
-            }
-            return;
+        if (!enablePreparationSimulator) return;
+        if (preparationPowderPortion > 0 && Math.abs(portionSize - preparationPowderPortion) > 0.0001) {
+            setPortionSize(preparationPowderPortion);
         }
-
-        const res = calculateRecipe(ingredients, portionSize, historicalConstituents.accepted, regulatoryCategory);
-        setResult(includeHistoricalConstituents(applyManualMicronutrientOverrides(res, manualMicronutrients, portionSize), historicalConstituents.accepted, portionSize));
-    }, [
-        enablePreparationSimulator,
-        extraConstituents,
-        historicalConstituents,
-        fopReferenceMode,
-        ingredients,
-        portionSize,
-        preparationIngredients,
-        preparationInstructions,
-        preparationPowderBatch,
-        preparationPowderPortion,
-        preparationReadyPortion,
-        preparationYield,
-        manualMicronutrients,
-        regulatoryCategory,
-    ]);
+        if (fopReferenceMode !== "prepared") setFopReferenceMode("prepared");
+    }, [enablePreparationSimulator, fopReferenceMode, portionSize, preparationPowderPortion]);
 
     useEffect(() => {
         if (!tableUiStorageKey) return;
@@ -1198,7 +1218,9 @@ export function TableGenerator({
             if (persisted.previewTableType) setPreviewTableType(persisted.previewTableType);
             if (typeof persisted.enableStrictCompliance === "boolean") setEnableStrictCompliance(persisted.enableStrictCompliance);
             if (persisted.complianceProfile) setComplianceProfile(persisted.complianceProfile);
-            if (persisted.fopFoodType) setFopFoodType(persisted.fopFoodType);
+            setProductFoodType(resolveLabelReferenceUnit(initialData?.uom, persisted) === "ml" ? "liquid" : "solid");
+            if (persisted.fopReferenceMode === "prepared" && persisted.fopFoodType) setManualPreparedFoodType(persisted.fopFoodType);
+            if (parseLiquidDensity(persisted.liquidDensity) !== null) setLiquidDensityInput(String(persisted.liquidDensity));
             if (persisted.fopReferenceMode) setFopReferenceMode(persisted.fopReferenceMode);
 
             if (typeof persisted.preparedSugarAdded === "number") setPreparedSugarAdded(persisted.preparedSugarAdded);
@@ -1214,7 +1236,7 @@ export function TableGenerator({
         } catch {
             // ignore invalid local state
         }
-    }, [initialData?.uiState, tableUiStorageKey]);
+    }, [initialData?.uiState, initialData?.uom, tableUiStorageKey]);
 
     useEffect(() => {
         if (!initialData) return;
@@ -1352,7 +1374,7 @@ export function TableGenerator({
                 id: tableId || undefined,
                 title,
                 portion: portionSize,
-                uom: "g",
+                uom: portionUnit,
                 householdMeasure: householdMeasure || "medida caseira",
                 popGroup,
                 ingredients,
@@ -1393,6 +1415,8 @@ export function TableGenerator({
                     enableStrictCompliance,
                     complianceProfile,
                     fopFoodType,
+                    productFoodType,
+                    liquidDensity: referenceUnit === "ml" ? liquidDensity : null,
                     fopReferenceMode,
                     preparedSugarAdded,
                     preparedFatSat,
@@ -1599,10 +1623,10 @@ export function TableGenerator({
         }
     };
 
-    const addFopExportsToFiles = async (files: ExportFile[]) => {
-        if (!shouldShowFopSeal || !fopStatus) return;
+    const addFopExportsToFiles = async (files: ExportFile[], status: ReturnType<typeof checkFOP> | null) => {
+        if (!status || !Object.values(status).some(Boolean)) return;
 
-        const nutrients = getActiveLupaNutrients(fopStatus);
+        const nutrients = getActiveLupaNutrients(status);
         const calculation = calculateLupa(effectiveLupaStyle, nutrients);
         if (calculation.geom) {
             files.push({
@@ -1656,12 +1680,12 @@ export function TableGenerator({
             `- Pó equivalente declarado na coluna da porção: ${formatWeight(memorial.powderPortionSize)} g`,
             `- Relação pó/produto pronto: ${memorial.powderPortionRatio.toFixed(6).replace(".", ",")}`,
             "",
-            "Proporcionalidade da coluna de 100 g do produto pronto:",
+            "Proporcionalidade da coluna de 100 " + referenceUnit + " do produto pronto",
             `- Fator aplicado ao lote preparado: ${memorial.per100PreparedRatio.toFixed(6).replace(".", ",")}`,
             "",
             "Critério aplicado:",
             "- Coluna da porção: nutrientes somente da mistura em pó, na quantidade de pó necessária para preparar a porção de referência do produto pronto.",
-            "- Coluna de 100 g: nutrientes da mistura em pó mais ingredientes adicionados, proporcionais ao rendimento final preparado.",
+            "- Coluna de 100 " + referenceUnit + ": nutrientes da mistura em pó mais ingredientes adicionados, proporcionais ao rendimento final preparado.",
         ].join("\n");
     };
 
@@ -1682,8 +1706,37 @@ export function TableGenerator({
         zip.file("memorial_calculo_preparo.txt", text);
     };
 
+    const resolveImageExportFop = (data: ExportBodyInput) => {
+        if (isExcludedFromRdc429 || isFopForbiddenByCategory || !enableFopLupa || !includeFopSealOnImageExport) return null;
+        const reference = fopReferenceMode === "prepared" && !enablePreparationSimulator ? preparedReference : data.per100g;
+        return checkFOP({
+            sugarAdded: reference.sugarAdded ?? 0,
+            fatSat: reference.fatSat ?? 0,
+            sodium: reference.sodium ?? 0,
+        }, useManualPreparedReference ? manualPreparedFoodType : data.referenceUnit === "ml" ? "liquid" : "solid");
+    };
+
+    const prepareImageExport = async (savedId: string) => {
+        const response = await fetch("/api/export/excel", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ tableId: savedId }),
+        });
+        const body: unknown = await response.json();
+        if (!response.ok) {
+            const message = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+                ? body.error
+                : "Não foi possível validar a tabela salva para exportação.";
+            throw new Error(message);
+        }
+        const data = exportBodySchema.parse(body);
+        setImageExportData(data);
+        await waitForPreviewRender();
+        return resolveImageExportFop(data);
+    };
+
     const handleExportImage = async (formats?: ImageExportFormat[]) => {
-        if (!canExport || exportingFiles) return;
+        if (!canExport || exportingFiles || generationBlocker) return;
         if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         const targetFormats = formats ?? selectedImageFormats;
         const formatsToExport = targetFormats.length > 0 ? targetFormats : DEFAULT_IMAGE_EXPORT_FORMATS;
@@ -1693,7 +1746,9 @@ export function TableGenerator({
 
         setExportingFiles(true);
         try {
-            await waitForPreviewRender();
+            const savedId = await handleSave({ showSuccess: false });
+            if (!savedId) throw new Error("Salve uma tabela válida antes de exportar.");
+            const exportFop = await prepareImageExport(savedId);
 
             const tableTargets = imageExportTableTypes.map((tableType) => ({
                 tableType,
@@ -1710,7 +1765,7 @@ export function TableGenerator({
                 );
             }
 
-            await addFopExportsToFiles(files);
+            await addFopExportsToFiles(files, exportFop);
             addPreparationMemorialToFiles(files);
 
             if (files.length === 1) {
@@ -1730,12 +1785,13 @@ export function TableGenerator({
             console.error(error);
             toast.error(error instanceof Error ? error.message : "Não foi possível exportar a tabela em imagem.");
         } finally {
+            setImageExportData(null);
             setExportingFiles(false);
         }
     };
 
     const handleExportCompleteZip = async () => {
-        if (!canExport || exportingFiles) return;
+        if (!canExport || exportingFiles || generationBlocker) return;
         if (exportBlocked) { toast.error("Revise as pendências dos ingredientes antes de exportar."); return; }
         if (!result) {
             toast.error("Gere a tabela antes de exportar.");
@@ -1759,7 +1815,7 @@ export function TableGenerator({
             const zip = new JSZip();
 
             // 2. Capture Images
-            await waitForPreviewRender();
+            const exportFop = await prepareImageExport(savedId);
             const imageFormatsToExport = selectedImageFormats.length > 0 ? selectedImageFormats : DEFAULT_IMAGE_EXPORT_FORMATS;
             const imageFiles: ExportFile[] = [];
             for (const tableType of selectedTableTypes) {
@@ -1772,7 +1828,7 @@ export function TableGenerator({
                 );
             }
 
-            await addFopExportsToFiles(imageFiles);
+            await addFopExportsToFiles(imageFiles, exportFop);
             imageFiles.forEach((file) => zip.file(file.fileName, file.blob));
             addPreparationMemorialToZip(zip);
 
@@ -1803,6 +1859,7 @@ export function TableGenerator({
             console.error(error);
             toast.error(error instanceof Error ? error.message : "Erro na exportação.", { id: toastId });
         } finally {
+            setImageExportData(null);
             setExportingFiles(false);
         }
     };
@@ -1826,6 +1883,7 @@ export function TableGenerator({
         document.body.removeChild(link);
     };
 
+    const imageExportFop = imageExportData ? resolveImageExportFop(imageExportData) : null;
     const savedDocumentsNeedSave = !tableId || hasUnsavedChanges || saving;
     const canShowExportActions = canExport && !!result && !generationBlocker;
     const fileExportDisabled = exportBlocked || exportingFiles || saving;
@@ -1835,6 +1893,8 @@ export function TableGenerator({
             per100g={result.per100g}
             perPortion={result.perPortion}
             portionSize={portionSize}
+            portionUnit={portionUnit}
+            referenceUnit={referenceUnit}
             householdMeasure={householdMeasure || "..."}
             servingsPerPackage={servingsPerPackage}
             popGroup={popGroup}
@@ -1860,7 +1920,7 @@ export function TableGenerator({
                     <div className="grid grid-cols-3 gap-2 text-xs lg:flex lg:flex-wrap lg:justify-end">
                         <div className="editor-table-metric">
                             <div className="app-metric-label">Porção</div>
-                            <div className="mt-0.5 font-semibold text-foreground">{formatWeight(portionSize)} g</div>
+                            <div className="mt-0.5 font-semibold text-foreground">{formatWeight(portionSize)} {portionUnit}</div>
                         </div>
                         <div className="editor-table-metric">
                             <div className="app-metric-label">Ingredientes</div>
@@ -1950,6 +2010,34 @@ export function TableGenerator({
                             <div className={`${PANEL_EYEBROW_CLASS} md:col-span-2`}>
                                 Porção e medida caseira
                             </div>
+                            <Field>
+                                <FieldLabel htmlFor="product-physical-state">Estado físico do produto{enablePreparationSimulator ? " preparado" : ""}</FieldLabel>
+                                <Select value={productFoodType} onValueChange={(value) => setProductFoodType(value as FOPFoodType)}>
+                                    <SelectTrigger id="product-physical-state" className="w-full">
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectGroup>
+                                            <SelectItem value="solid">Sólido ou semissólido</SelectItem>
+                                            <SelectItem value="liquid">Líquido</SelectItem>
+                                        </SelectGroup>
+                                    </SelectContent>
+                                </Select>
+                                <FieldDescription>Define a base de 100 {referenceUnit} da tabela.</FieldDescription>
+                            </Field>
+                            {referenceUnit === "ml" && (
+                                <Field data-invalid={liquidDensityInput !== "" && liquidDensity === null || undefined}>
+                                    <FieldLabel htmlFor="product-liquid-density">Densidade do líquido (g/mL)</FieldLabel>
+                                    <Input id="product-liquid-density" inputMode="decimal" value={liquidDensityInput}
+                                        aria-required="true" aria-describedby="product-liquid-density-help"
+                                        aria-invalid={liquidDensityInput !== "" && liquidDensity === null || undefined}
+                                        onChange={(event) => setLiquidDensityInput(event.target.value)} />
+                                    <FieldDescription id="product-liquid-density-help">
+                                        Use o valor medido ou da ficha técnica. Necessário para converter a formulação em gramas para mililitros.
+                                        {!enablePreparationSimulator && initialData?.uom === "g" && " Confira também a porção e o conteúdo da embalagem em mL."}
+                                    </FieldDescription>
+                                </Field>
+                            )}
                             <div className="flex min-w-0 flex-col gap-2">
                                 {selectedOfficialProduct?.portionDescription && (
                                     <p className="text-sm text-muted-foreground">
@@ -1958,7 +2046,7 @@ export function TableGenerator({
                                 )}
                                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                                     <Label htmlFor="portion-size" className="inline-flex items-center gap-1.5">
-                                        Porção (g)
+                                        Porção ({portionUnit})
                                         <HelpTip>Quantidade de alimento usada como referência no rótulo. Ela aparece na tabela e define o cálculo por porção.</HelpTip>
                                     </Label>
                                     {isUsingIndividualPackagePortion ? (
@@ -1995,7 +2083,7 @@ export function TableGenerator({
                                             }}
                                         >
                                             <span className="mr-1 h-1.5 w-1.5 rounded-full bg-information" />
-                                            Usar padrão ({currentMeasureSuggestedPortion} g)
+                                            Usar padrão ({currentMeasureSuggestedPortion} {portionUnit})
                                         </Button>
                                     )}
                                 </div>
@@ -2113,7 +2201,7 @@ export function TableGenerator({
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="package-content" className="inline-flex items-center gap-1.5">
-                                    Conteúdo da embalagem (g ou ml)
+                                    Conteúdo da embalagem ({portionUnit})
                                     <HelpTip>Peso ou volume total vendido na embalagem. O sistema usa esse valor para calcular quantas porções existem no pacote.</HelpTip>
                                 </Label>
                                 <Input
@@ -2141,7 +2229,7 @@ export function TableGenerator({
                                 </div>
                                 <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                                     {individualPackagePortion
-                                        ? `Aplicado: ${formatWeight(individualPackagePortion.portion)} g (${individualPackagePortion.measure}). Referência: ${formatWeight(currentMeasureSuggestedPortion || 0)} g.`
+                                        ? `Aplicado: ${formatWeight(individualPackagePortion.portion)} ${portionUnit} (${individualPackagePortion.measure}). Referência: ${formatWeight(currentMeasureSuggestedPortion || 0)} ${portionUnit}.`
                                         : "Selecione um produto oficial e informe o conteúdo da embalagem."}
                                 </div>
                             </div>
@@ -2242,23 +2330,6 @@ export function TableGenerator({
 
                                 <div className="flex min-w-0 flex-col gap-2">
                                     <Label className="inline-flex items-center gap-1.5">
-                                        Classificação da base da lupa
-                                        <HelpTip>Escolhe se os limites da lupa serão avaliados como alimento sólido/semissólido ou líquido.</HelpTip>
-                                    </Label>
-                                    <Select value={fopFoodType} onValueChange={(value) => setFopFoodType(value as FOPFoodType)}>
-                                        <SelectTrigger className="w-full min-w-0 h-auto min-h-10 py-2 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:whitespace-normal *:data-[slot=select-value]:break-words *:data-[slot=select-value]:text-left *:data-[slot=select-value]:leading-relaxed">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                          <SelectGroup>
-                                            <SelectItem value="solid">Sólido/Semissólido (100 g)</SelectItem>
-                                            <SelectItem value="liquid">Líquido (100 ml)</SelectItem>
-                                          </SelectGroup>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-                                <div className="flex min-w-0 flex-col gap-2">
-                                    <Label className="inline-flex items-center gap-1.5">
                                         Base de cálculo da lupa
                                         <HelpTip>Normalmente é o produto como vendido. Use pronto para consumo quando a regra exigir avaliação após preparo.</HelpTip>
                                     </Label>
@@ -2292,19 +2363,33 @@ export function TableGenerator({
                                 <div className="elevation-bordered grid grid-cols-1 gap-3 rounded-lg bg-card p-3 text-xs md:grid-cols-3">
                                     <div>
                                         <div className="font-semibold text-foreground">Açúcares adicionados</div>
-                                        <div className="mt-1 text-muted-foreground">{formatWeight(result.per100g.sugarAdded)} g/100 g pronto</div>
+                                        <div className="mt-1 text-muted-foreground">{formatWeight(result.per100g.sugarAdded)} g/100 {referenceUnit} pronto</div>
                                     </div>
                                     <div>
                                         <div className="font-semibold text-foreground">Gordura saturada</div>
-                                        <div className="mt-1 text-muted-foreground">{formatWeight(result.per100g.fatSat)} g/100 g pronto</div>
+                                        <div className="mt-1 text-muted-foreground">{formatWeight(result.per100g.fatSat)} g/100 {referenceUnit} pronto</div>
                                     </div>
                                     <div>
                                         <div className="font-semibold text-foreground">Sódio</div>
-                                        <div className="mt-1 text-muted-foreground">{formatWeight(result.per100g.sodium)} mg/100 g pronto</div>
+                                        <div className="mt-1 text-muted-foreground">{formatWeight(result.per100g.sodium)} mg/100 {referenceUnit} pronto</div>
                                     </div>
                                 </div>
                             )}
 
+                            {useManualPreparedReference && (
+                                <Field>
+                                    <FieldLabel htmlFor="manual-prepared-food-type">Estado físico para a lupa após preparo</FieldLabel>
+                                    <Select value={manualPreparedFoodType} onValueChange={value => setManualPreparedFoodType(value as FOPFoodType)}>
+                                        <SelectTrigger id="manual-prepared-food-type" className="w-full"><SelectValue /></SelectTrigger>
+                                        <SelectContent>
+                                            <SelectGroup>
+                                                <SelectItem value="solid">Sólido ou semissólido (100 g)</SelectItem>
+                                                <SelectItem value="liquid">Líquido (100 ml)</SelectItem>
+                                            </SelectGroup>
+                                        </SelectContent>
+                                    </Select>
+                                </Field>
+                            )}
                             {fopReferenceMode === "prepared" && !enablePreparationSimulator && (
                                 <div className="elevation-bordered grid grid-cols-1 gap-4 rounded-lg bg-card p-3 md:grid-cols-3">
                                     <div className="space-y-1.5">
@@ -2794,12 +2879,7 @@ export function TableGenerator({
                 <div className="sticky top-0 z-10 rounded-lg border bg-background p-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-col gap-1">
-                            <p className="text-sm font-semibold">Total da formulação <span className="tabular-nums">{formatWeight(formulationWeight)} g</span></p>
-                            <p className="text-xs text-muted-foreground">
-                                {formulaGap === 0 ? "Base de 100 g completa" : formulaGap > 0
-                                    ? "Para uma base de 100 g, faltam " + formatWeight(formulaGap) + " g."
-                                    : "A fórmula está " + formatWeight(-formulaGap) + " g acima da base de 100 g."}
-                            </p>
+                            <p className="text-sm font-semibold">Total da formulação <span className="tabular-nums">{formatFormulaNumber(formulationWeight.toNumber(), 6)} g</span></p>
                         </div>
                         <div className="flex flex-wrap gap-2">
                             <Dialog>
@@ -2865,71 +2945,78 @@ export function TableGenerator({
                           </Button>
                       </div>
                   </div>
-                  <div className="space-y-4 p-4">
-                      <p className="text-sm text-muted-foreground">Informe quantidades em gramas, miligramas ou microgramas. O valor é preservado com até 80 casas decimais em gramas.</p>
+                  <div className="flex flex-col gap-4 p-4">
                       <IngredientSelector onSelect={handleAddIngredient} />
                       {canUseOpenFoodFacts ? <OpenFoodFactsImporter onSelect={handleAddIngredient} /> : null}
-
-                      <div className="space-y-2">
-                          {ingredients.map((item, idx) => (
-                              <div
-                                  key={idx}
-                                  id={"formula-ingredient-" + idx}
-                                    className="elevation-sunken scroll-mt-48 grid min-w-0 gap-3 rounded-lg bg-muted/30 p-3 sm:flex sm:items-start"
-                              >
-                                  <div className="flex-1 space-y-1">
-                                      <div className="break-words text-sm font-medium [overflow-wrap:anywhere]">{item.ingredient.name}</div>
-                                      <TotalSugarsReview item={item} onChange={value => updateIngredient(idx, "totalSugarsOverride", value)} />
-                                      <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} issues={ingredientEnergyIssues(item)} onChange={value => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
-                                      <div className="flex flex-wrap items-center gap-2">
-                                          <div className="w-48 max-w-full shrink-0">
-                                              <IngredientQuantityInput
-                                                  key={`${item.ingredient.id}-${idx}`}
-                                                  ingredientName={item.ingredient.name}
-                                                  value={item.quantity}
-                                                  exactValue={item.quantityExact}
-                                                  onChange={(value, exactValue) => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, quantity: value, quantityExact: exactValue } : entry))}
-                                              />
-                                          </div>
-                                          <div className="flex min-w-0 items-start gap-2">
-                                              <Checkbox
-                                                  id={`added-sugar-${idx}`}
-                                                  checked={item.isAddedSugar}
-                                                  onCheckedChange={(c) => updateIngredient(idx, 'isAddedSugar', !!c)}
-                                                  className="mt-0.5"
-                                              />
-                                              <label
-                                                  htmlFor={`added-sugar-${idx}`}
-                                                  className="min-w-0 cursor-pointer space-y-0.5 text-xs leading-tight"
-                                              >
-                                                  <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 font-medium">
-                                                      Conta como açúcar adicionado
-                                                      <HelpTip>Marque quando o ingrediente for açúcar, mel, xarope, maltodextrina ou similar. Isso entra no cálculo de açúcares adicionados e pode ativar lupa.</HelpTip>
+                      {formulaReviewCount > 0 && (
+                          <Alert>
+                              <AlertTitle>Dados a revisar antes de exportar</AlertTitle>
+                              <AlertDescription>
+                                  {formulaReviewCount === 1 ? "1 ingrediente precisa de revisão." : formulaReviewCount + " ingredientes precisam de revisão."} Abra “Revisar dados” nos itens indicados.
+                              </AlertDescription>
+                          </Alert>
+                      )}
+                      {formulaRows.length > 0 ? (
+                          <div>
+                              <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_9rem_5rem_5.25rem] gap-x-3 border-b px-2 pb-2 text-xs text-muted-foreground md:grid">
+                                  <span>Ingrediente</span>
+                                  <span>Quantidade</span>
+                                  <span>Da fórmula</span>
+                                  <span>Ações</span>
+                              </div>
+                              <ul className="divide-y">
+                                  {formulaRows.map(({ item, energyIssues: rowEnergyIssues, sugarIssue }, idx) => {
+                                      const needsReview = rowEnergyIssues.length > 0 || Boolean(sugarIssue);
+                                      const proportion = item.quantity > 0 && formulationWeight.gt(0)
+                                          ? new BigNumber(item.quantityExact ?? item.quantity).times(100).div(formulationWeight).toNumber()
+                                          : null;
+                                      return (
+                                          <li key={item.ingredient.id} id={"formula-ingredient-" + idx} className="min-w-0 scroll-mt-48 px-2 py-2">
+                                              <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1fr)_9rem_5rem_5.25rem]">
+                                                  <span className="col-span-full break-words text-sm font-medium md:col-span-1">{item.ingredient.name}</span>
+                                                  <IngredientQuantityInput
+                                                      ingredientName={item.ingredient.name}
+                                                      value={item.quantity}
+                                                      exactValue={item.quantityExact}
+                                                      onChange={(value, exactValue) => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, quantity: value, quantityExact: exactValue } : entry))}
+                                                  />
+                                                  <span className="text-sm tabular-nums">
+                                                      <span className="sr-only">Percentual da formulação </span>
+                                                      {proportion === null ? "—" : formatFormulaNumber(proportion, 2) + "%"}
                                                   </span>
-                                              </label>
-                                          </div>
-                                      </div>
-                                  </div>
-                                <div className="flex justify-end gap-2">
-                                    <InspectIngredientDialog ingredient={{ ...item.ingredient, sugarTotal: getIngredientTotalSugars(item) }} />
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="icon"
-                                        aria-label={"Remover " + item.ingredient.name}
-                                        onClick={() => removeIngredient(idx)}
-                                    >
-                                        <Trash2 aria-hidden="true" />
-                                    </Button>
-                                </div>
-                              </div>
-                          ))}
-                          {ingredients.length === 0 && (
-                              <div className="elevation-bordered rounded-lg border-dashed bg-card py-4 text-center text-sm text-muted-foreground">
-                                  Adicione ingredientes para começar.
-                              </div>
-                          )}
-                      </div>
+                                                  <div className="flex justify-end gap-1">
+                                                      <InspectIngredientDialog ingredient={{ ...item.ingredient, sugarTotal: getIngredientTotalSugars(item) }} />
+                                                      <Button type="button" variant="ghost" size="icon" aria-label={"Remover " + item.ingredient.name} onClick={() => removeIngredient(idx)}>
+                                                          <Trash2 aria-hidden="true" />
+                                                      </Button>
+                                                  </div>
+                                              </div>
+                                              <Collapsible className="mt-1">
+                                                  <CollapsibleTrigger asChild>
+                                                      <Button type="button" variant="ghost" size="sm" aria-label={(needsReview ? "Revisar dados de " : "Detalhes de ") + item.ingredient.name}>
+                                                          {needsReview ? "Revisar dados" : "Detalhes"} <ChevronDown data-icon="inline-end" aria-hidden="true" />
+                                                      </Button>
+                                                  </CollapsibleTrigger>
+                                                  <CollapsibleContent className="flex flex-col gap-3 py-2">
+                                                      <TotalSugarsReview item={item} onChange={value => updateIngredient(idx, "totalSugarsOverride", value)} />
+                                                      <EnergyCompositionReview value={item.energyCompositionOverride ?? item.ingredient.energyComposition} issues={rowEnergyIssues} onChange={value => setIngredients(previous => previous.map((entry, index) => index === idx ? { ...entry, energyCompositionOverride: value } : entry))} />
+                                                      <div className="flex items-start gap-2">
+                                                          <Checkbox id={"added-sugar-" + idx} checked={item.isAddedSugar} onCheckedChange={(checked) => updateIngredient(idx, "isAddedSugar", !!checked)} />
+                                                          <Label htmlFor={"added-sugar-" + idx}>Conta como açúcar adicionado</Label>
+                                                          <HelpTip>Marque quando o ingrediente for açúcar, mel, xarope, maltodextrina ou similar.</HelpTip>
+                                                      </div>
+                                                  </CollapsibleContent>
+                                              </Collapsible>
+                                          </li>
+                                      );
+                                  })}
+                              </ul>
+                          </div>
+                      ) : (
+                          <Empty className="border border-dashed py-4">
+                              <EmptyHeader><EmptyTitle>Adicione o primeiro ingrediente</EmptyTitle></EmptyHeader>
+                          </Empty>
+                      )}
                   </div>
               </div>
 
@@ -2950,7 +3037,7 @@ export function TableGenerator({
                               </Button>
                               <h3 className="inline-flex items-center gap-1.5 text-sm font-semibold">
                                   Simulador de Preparo
-                                  <HelpTip>Use para misturas para bolo e outros produtos transformados. A porção usa somente o pó; a coluna de 100 g usa o produto pronto com os ingredientes adicionados e o rendimento final.</HelpTip>
+                                  <HelpTip>Use para misturas para bolo e outros produtos transformados. A porção usa somente o pó. A coluna de 100 {referenceUnit} usa o produto pronto com os ingredientes adicionados e o rendimento final.</HelpTip>
                               </h3>
                           </div>
                           <div className="flex items-center gap-2">
@@ -3108,7 +3195,7 @@ export function TableGenerator({
                               <div>
                                   <div className="font-semibold text-foreground">Aplicação na tabela</div>
                                   <div className="mt-1 text-muted-foreground">
-                                      Porção: {formatWeight(preparationPowderPortion)} g de pó. Coluna 100 g: produto pronto com ingredientes adicionados e rendimento final.
+                                      Porção: {formatWeight(preparationPowderPortion)} g de pó. Coluna 100 {referenceUnit}: produto pronto com ingredientes adicionados e rendimento final.
                                   </div>
                               </div>
                           </div>
@@ -3502,7 +3589,7 @@ export function TableGenerator({
                 </Card>
             )}
 
-            {result && (
+            {imageExportData && (
                 <div className="pointer-events-none absolute right-full top-0 z-[-100] w-[1200px] overflow-hidden bg-white opacity-0" aria-hidden>
                     <div className="flex flex-col items-center gap-12 p-20 bg-white">
                         {imageExportTableTypes.map((tableType) => (
@@ -3512,16 +3599,18 @@ export function TableGenerator({
                                 style={{ width: 'fit-content' }}
                             >
                                 <NutritionalLabel
-                                    per100g={result.per100g}
-                                    perPortion={result.perPortion}
-                                    portionSize={portionSize}
-                                    householdMeasure={householdMeasure || "..."}
-                                    servingsPerPackage={servingsPerPackage}
-                                    popGroup={popGroup}
-                                    selectedNutrients={selectedNutrients}
-                                    extraConstituents={extraConstituents}
-                                    showDailyValue={showDailyValue}
-                                    isSupplement={isSupplement}
+                                    per100g={imageExportData.per100g}
+                                    perPortion={imageExportData.perPortion}
+                                    portionSize={imageExportData.portionSize}
+                                    portionUnit={imageExportData.portionUnit}
+                                    referenceUnit={imageExportData.referenceUnit}
+                                    householdMeasure={imageExportData.householdMeasure}
+                                    servingsPerPackage={imageExportData.servingsPerPackage}
+                                    popGroup={imageExportData.popGroup}
+                                    selectedNutrients={imageExportData.selectedNutrients}
+                                    extraConstituents={imageExportData.extraConstituents}
+                                    showDailyValue={imageExportData.showDailyValue}
+                                    isSupplement={imageExportData.isSupplement}
                                     fop={undefined}
                                     previewType={tableType}
                                     id={`nutrition-label-container-export-${tableType}`}
@@ -3535,7 +3624,7 @@ export function TableGenerator({
                                 )}
                             </div>
                         ))}
-                        {shouldShowFopSeal && includeFopSealOnImageExport && (
+                        {imageExportFop && getActiveLupaNutrients(imageExportFop).length > 0 && (
                             <div
                                 key="export-hidden-fop-seal"
                                 id="nutrition-fop-seal-export"
@@ -3544,9 +3633,9 @@ export function TableGenerator({
                             >
                                 <div className="inline-block rounded-lg border bg-white p-3 leading-none">
                                     <MagnifyingGlassLabel
-                                        highSugar={!!fopStatus?.highSugar}
-                                        highFat={!!fopStatus?.highFat}
-                                        highSodium={!!fopStatus?.highSodium}
+                                        highSugar={!!imageExportFop.highSugar}
+                                        highFat={!!imageExportFop.highFat}
+                                        highSodium={!!imageExportFop.highSodium}
                                         config={effectiveLupaStyle}
                                     />
                                 </div>

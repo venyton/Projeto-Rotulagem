@@ -284,3 +284,34 @@ test("arredonda os macronutrientes depois de aplicar o rendimento do preparo", (
   assert.ok(Math.abs(result.per100g.energy - 39.44) < 1e-9);
   assert.ok(Math.abs(result.perPortion.energy - 25.55) < 1e-9);
 });
+
+test("converte a formulação em massa para 100 ml e para a porção usando densidade", () => {
+  const source = ingredient({ carbs: 10, protein: 0, fatTotal: 0, fiber: 5, sodium: 80, energyComposition: { status: "absent", solubleFiber: 4 } });
+  const items = [{ ingredient: source, quantity: 300, isAddedSugar: false }];
+  const result = calculateRecipe(items, 250, [], "general-food", 1.2);
+  assert.equal(result.totalWeight, 300);
+  assert.equal(result.per100g.sodium, 96);
+  assert.equal(result.perPortion.sodium, 240);
+  assert.equal(result.per100g.energy, 57.6);
+  assert.equal(result.perPortion.energy, 144);
+  assert.equal(result.perPortion.fiber, 15);
+  assert.deepEqual(getReviewedEnergyIssues(items), []);
+});
+
+test("preserva a fibra solúvel da ficha em prévia com outra pendência de energia", () => {
+  const source = ingredient({ carbs: 0, protein: 0, fatTotal: 0, fiber: 6, energyComposition: { status: "unknown", solubleFiber: 4 }, customNutrients: { "Fibras solúveis": { value: 1, unit: "g" } } });
+  const items = [{ ingredient: source, quantity: 100, isAddedSugar: false }];
+  const result = calculateRecipe(items, 50);
+  assert.equal(result.per100g.energy, 8);
+  assert.equal(result.perPortion.energy, 4);
+  assert.equal(result.per100g.fiber, 6);
+  assert.deepEqual(Object.keys(result.per100g.customNutrients), ["Fibra alimentar solúvel"]);
+  assert.equal(getReviewedEnergyIssues(items).length, 1);
+});
+
+test("zero explícito de fibra solúvel resolve somente a pendência de fibra", () => {
+  const item = { ingredient: ingredient({ fiber: 4, energyComposition: { status: "unknown", solubleFiber: 0 } }), quantity: 100, isAddedSugar: false };
+  assert.deepEqual(getEnergyCalculationIssues([item]), []);
+  assert.match(getReviewedEnergyIssues([item])[0], /componentes com fator energético específico/);
+  assert.deepEqual(getReviewedEnergyIssues([{ ...item, energyCompositionOverride: { status: "absent", solubleFiber: 0 } }]), []);
+});
