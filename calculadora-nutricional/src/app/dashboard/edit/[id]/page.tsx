@@ -155,7 +155,7 @@ export default async function EditTablePage(props: { params: Promise<{ id: strin
     };
 
     return (
-        <div className="app-page flex flex-col gap-6">
+        <div className="app-page app-page-table-editor flex flex-col gap-6">
             <PageHeader title="Editar tabela" description="Revise os dados, atualize os cálculos e gere uma nova versão do rótulo." />
             <TableGenerator
                 initialData={initialData}
