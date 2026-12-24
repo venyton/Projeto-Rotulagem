@@ -32,6 +32,8 @@ export const energyCompositionSchema = z.discriminatedUnion("status", [
   }).strict(),
 ]);
 
+export const SOLUBLE_FIBER_REQUIRED = "Informe a quantidade de fibra alimentar solúvel, inclusive zero quando aplicável.";
+
 export type EnergyComposition = z.infer<typeof energyCompositionSchema>;
 export type ReviewedEnergyContribution = { excludedCarbs: number; componentEnergy: number };
 
@@ -48,7 +50,7 @@ export function energyCompositionIssues(value: unknown, carbs: number, solubleFi
   if (composition.status === "absent") return [];
   const issues: string[] = [];
   const entries = Object.entries(composition.components);
-  if (!composition.complete || entries.length === 0) issues.push("Informe os componentes e confirme que a composição está completa.");
+  if (!composition.complete || !entries.some(([, amount]) => amount > 0)) issues.push("Informe os componentes e confirme que a composição está completa.");
   if (entries.reduce((sum, [, amount]) => sum + amount, 0) > 100 + 1e-9) issues.push("A soma dos componentes excede 100 g por 100 g de ingrediente.");
   const polyols = ["maltitol", "lactitol", "xilitol", "sorbitol", "manitol", "isomalte", "eritritol", "tagatose"] as const;
   const excludedCarbs = polyols.reduce((sum, key) => sum + (composition.components[key] ?? 0), 0);
@@ -71,7 +73,7 @@ export function calculateReviewedIngredientEnergy(input: {
 }): { energy: number; contribution: ReviewedEnergyContribution; issues: [] } | { energy: null; issues: string[] } {
   const issues = energyCompositionIssues(input.composition, input.carbs, input.solubleFiber);
   if (!Number.isFinite(input.protein) || input.protein < 0 || !Number.isFinite(input.fat) || input.fat < 0) issues.push("Proteínas ou gorduras inválidas.");
-  if (input.solubleFiber === null) issues.push("Informe a quantidade de fibra solúvel, inclusive zero quando aplicável.");
+  if (input.solubleFiber === null) issues.push(SOLUBLE_FIBER_REQUIRED);
   if (issues.length) return { energy: null, issues };
   const parsed = energyCompositionSchema.safeParse(input.composition);
   if (!parsed.success || input.solubleFiber === null) return { energy: null, issues: ["Composição inválida."] };

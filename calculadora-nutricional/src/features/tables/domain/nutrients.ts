@@ -3,7 +3,7 @@ import { MICRO_KEYS, type MicronutrientKey } from "./micronutrients";
 import BigNumber from "bignumber.js";
 import { formatAnnexIvNutrientPair, roundMacro } from "./anvisa";
 import type { RegulatoryCategory } from "./regulatory-declarations";
-import { calculateReviewedIngredientEnergy, ENERGY_COMPONENT_LABELS, ENERGY_COMPONENT_NAMES, energyCompositionSchema, type ReviewedEnergyContribution } from "./energy-composition";
+import { calculateReviewedIngredientEnergy, ENERGY_COMPONENT_LABELS, ENERGY_COMPONENT_NAMES, SOLUBLE_FIBER_REQUIRED, energyCompositionSchema, type ReviewedEnergyContribution } from "./energy-composition";
 
 const NutritionDecimal = BigNumber.clone({ DECIMAL_PLACES: 400, ROUNDING_MODE: BigNumber.ROUND_HALF_UP });
 
@@ -243,7 +243,7 @@ export function getEnergyCalculationIssues(ingredients: SelectedIngredient[], ca
     for (const { ingredient, quantity, energyCompositionOverride } of ingredients) {
         if (quantity <= 0) continue;
         const entries = Object.entries(ingredient.customNutrients || {});
-        const soluble = entries.filter(([name]) => ["fibra soluvel", "fibras soluveis", "fibra alimentar soluvel", "fibras alimentares soluveis"].includes(normalizeEnergyComponentName(name)));
+        const soluble = entries.filter(([name]) => isSolubleFiberConstituent(name));
         const review = energyCompositionSchema.safeParse(energyCompositionOverride ?? ingredient.energyComposition);
         if (review.success && review.data.status !== "unknown") {
             if (review.data.solubleFiber === undefined
@@ -253,7 +253,7 @@ export function getEnergyCalculationIssues(ingredients: SelectedIngredient[], ca
             continue;
         }
         if ((ingredient.fiber || 0) > 0 && soluble.length === 0 && (!review.success || review.data.solubleFiber === undefined)) {
-            issues.add(`${ingredient.name}: informe a quantidade de fibra alimentar solúvel, inclusive zero quando aplicável.`);
+            issues.add(ingredient.name + ": " + SOLUBLE_FIBER_REQUIRED);
         }
         const massUnit = /^(g|grama|gramas|mg|miligrama|miligramas|mcg|ug|µg|μg|micrograma|microgramas)$/;
         for (const [name, data] of entries) {
@@ -297,7 +297,7 @@ function reviewIngredientEnergy(item: SelectedIngredient) {
     const composition = item.energyCompositionOverride ?? ingredient.energyComposition;
     const parsed = energyCompositionSchema.safeParse(composition);
     const entries = Object.entries(ingredient.customNutrients || {}).filter(([name]) =>
-        ["fibra soluvel", "fibras soluveis", "fibra alimentar soluvel", "fibras alimentares soluveis"].includes(normalizeEnergyComponentName(name)));
+        isSolubleFiberConstituent(name));
     let solubleFiber = parsed.success ? parsed.data.solubleFiber : undefined;
     if (solubleFiber === undefined && entries.length && entries.every(([, data]) => isMassUnit(data.unit))) {
         solubleFiber = entries.reduce((sum, [, data]) => sum + amountToGrams(data.value, data.unit), 0);
@@ -322,9 +322,12 @@ function getEnergyComponent(name: string) {
     );
 }
 
+function isSolubleFiberConstituent(name: string) {
+    return /^(?:fibra|fibras)(?: alimentar| alimentares)? (?:soluvel|soluveis)$/.test(normalizeEnergyComponentName(name));
+}
+
 export function isEnergyConstituent(name: string) {
-    return getEnergyComponent(name) !== undefined
-        || /^(fibra|fibras)( alimentar| alimentares)? soluvel(is)?$/.test(normalizeEnergyComponentName(name));
+    return getEnergyComponent(name) !== undefined || isSolubleFiberConstituent(name);
 }
 
 function amountToGrams(value: string | number, unit?: string) {
@@ -366,9 +369,8 @@ function calculateEnergyFromComposition(nutrients: CalculatedNutrients, extraCon
     let polydextrose = 0;
 
     for (const [name, data] of Object.entries(nutrients.customNutrients)) {
-        const normalizedName = normalizeEnergyComponentName(name);
-        if (normalizedName === "fibra soluvel" || normalizedName === "fibras soluveis" || normalizedName === "fibra alimentar soluvel" || normalizedName === "fibras alimentares soluveis") {
-            solubleFiber += Number(roundMacro(amountToGrams(data.value, data.unit)).replace(",", "."));
+        if (isSolubleFiberConstituent(name)) {
+            solubleFiber += amountToGrams(data.value, data.unit);
             continue;
         }
         const component = getEnergyComponent(name);
@@ -470,7 +472,7 @@ function applyDeclaredEnergy(
         : []);
 }
 
-function aggregateRecipe(ingredients: SelectedIngredient[], portionSize: number, extraConstituents: EnergyConstituentInput[]) {
+function aggregateRecipe(ingredients: SelectedIngredient[], portionSize: number, extraConstituents: EnergyConstituentInput[], gramsPerUnit = 1) {
     const totals = new Map<string, BigNumber>();
     const customTotals = new Map<string, { value: BigNumber; unit: string }>();
     let totalWeight = new NutritionDecimal(0);
@@ -513,14 +515,14 @@ function aggregateRecipe(ingredients: SelectedIngredient[], portionSize: number,
         if (custom && typeof custom === "object" && !Array.isArray(custom)) {
             for (const [key, data] of Object.entries(custom)) {
                 if (reviewSucceeded && getEnergyComponent(key)) continue;
-                if (reviewSucceeded && review.success && review.data.solubleFiber !== undefined && isEnergyConstituent(key)) continue;
+                if (review.success && review.data.solubleFiber !== undefined && isSolubleFiberConstituent(key)) continue;
                 addCustom(key, data);
             }
         }
+        if (review.success && review.data.solubleFiber !== undefined && review.data.solubleFiber <= source.fiber + 1e-9) {
+            addCustom("Fibra alimentar solúvel", { value: review.data.solubleFiber, unit: "g" });
+        }
         if (reviewSucceeded && review.success) {
-            if (review.data.solubleFiber !== undefined) {
-                addCustom("Fibra alimentar solúvel", { value: review.data.solubleFiber, unit: "g" });
-            }
             if (review.data.status === "present") {
                 for (const component of ENERGY_COMPONENT_NAMES) {
                     const value = review.data.components[component];
@@ -543,8 +545,8 @@ function aggregateRecipe(ingredients: SelectedIngredient[], portionSize: number,
         for (const [key, data] of customTotals) result.customNutrients[key] = { value: data.value.multipliedBy(numerator).dividedBy(denominator).toNumber(), unit: data.unit };
         return result;
     };
-    const per100g = resultForPortion(100);
-    const perPortion = resultForPortion(portionSize);
+    const per100g = resultForPortion(100 * gramsPerUnit);
+    const perPortion = resultForPortion(portionSize * gramsPerUnit);
     const contributionFor = (mass: number): ReviewedEnergyContribution => {
         const scale = new NutritionDecimal(mass).dividedBy(totalWeight.multipliedBy(100));
         return {
@@ -553,14 +555,14 @@ function aggregateRecipe(ingredients: SelectedIngredient[], portionSize: number,
         };
     };
     const reviewed = allEnergyReviewed && !totalWeight.isZero()
-        ? { per100g: contributionFor(100), perPortion: contributionFor(portionSize) }
+        ? { per100g: contributionFor(100 * gramsPerUnit), perPortion: contributionFor(portionSize * gramsPerUnit) }
         : null;
 
     return { per100g, perPortion, totalWeight: totalWeight.toNumber(), reviewed };
 }
 
-export function calculateRecipe(ingredients: SelectedIngredient[], portionSize: number, extraConstituents: EnergyConstituentInput[] = [], category: RegulatoryCategory = "general-food") {
-    const { per100g, perPortion, totalWeight, reviewed } = aggregateRecipe(ingredients, portionSize, extraConstituents);
+export function calculateRecipe(ingredients: SelectedIngredient[], portionSize: number, extraConstituents: EnergyConstituentInput[] = [], category: RegulatoryCategory = "general-food", gramsPerUnit = 1) {
+    const { per100g, perPortion, totalWeight, reviewed } = aggregateRecipe(ingredients, portionSize, extraConstituents, gramsPerUnit);
     applyDeclaredEnergy(per100g, perPortion, extraConstituents, portionSize, category, reviewed);
     return { per100g, perPortion, totalWeight, energyReviewed: reviewed !== null };
 }
@@ -572,6 +574,7 @@ export function calculatePreparedProduct(input: {
     powderBatchWeight: number;
     readyPortionSize: number;
     finalYield: number;
+    preparedGramsPerUnit?: number;
     preparationInstructions: string;
     extraConstituents?: EnergyConstituentInput[];
     category?: RegulatoryCategory;
@@ -586,7 +589,7 @@ export function calculatePreparedProduct(input: {
     ).toNumber();
     const addedRecipe = aggregateRecipe(input.preparationIngredients, addedIngredientsWeight, []);
     const preparedBatch = addNutrients(powderBatch, addedRecipe.perPortion);
-    const yieldFactor = input.finalYield > 0 ? 100 / input.finalYield : 0;
+    const yieldFactor = input.finalYield > 0 ? 100 * (input.preparedGramsPerUnit ?? 1) / input.finalYield : 0;
     const per100g = scaleNutrients(preparedBatch, yieldFactor);
     let reviewed: ReviewedEnergyBases | null = null;
     if (powderRecipe.reviewed && (addedIngredientsWeight === 0 || addedRecipe.reviewed)) {
@@ -620,7 +623,7 @@ export function calculatePreparedProduct(input: {
             readyPortionSize: input.readyPortionSize,
             powderPortionSize,
             powderPortionRatio,
-            per100PreparedRatio: input.finalYield > 0 ? 100 / input.finalYield : 0,
+            per100PreparedRatio: yieldFactor,
             addedIngredients: input.preparationIngredients
                 .filter((item) => item.quantity > 0)
                 .map((item) => ({

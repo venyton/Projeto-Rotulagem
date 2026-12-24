@@ -24,6 +24,7 @@ import { calculateServingsPerPackage } from "@/features/tables/domain/regulatory
 import { decimalText } from "@/features/tables/domain/decimal-display";
 import { isValidExactQuantity } from "@/features/tables/domain/exact-quantity";
 import { energyCompositionSchema } from "@/features/tables/domain/energy-composition";
+import { parseLiquidDensity } from "@/features/tables/domain/units";
 import { randomUUID } from "node:crypto";
 import { toSnapshotIngredient } from "@/features/tables/services/authoritative-export";
 
@@ -121,6 +122,8 @@ export async function saveTable(data: {
         const parsed = tableInputSchema.safeParse(data);
         if (!parsed.success) return { error: "Dados da tabela inválidos." };
         const safeData = parsed.data;
+        const density = safeData.uiState?.liquidDensity;
+        if (density != null && parseLiquidDensity(density) === null) return { error: "Densidade do líquido inválida." };
         if (safeData.uiState && JSON.stringify(safeData.uiState).length > 500_000) {
             return { error: "Estado visual da tabela excede o limite permitido." };
         }

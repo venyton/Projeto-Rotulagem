@@ -134,6 +134,8 @@ export type MemorialDocumentData = {
     populationGroup: string;
     portionSize: number;
     portionUnit: string;
+    referenceUnit?: "g" | "ml";
+    liquidDensity?: number;
     householdMeasure: string;
     netContent: string;
     servingsPerPackage: string;
@@ -486,7 +488,7 @@ class PdfDocument {
         ], values.map((value) => [value.label, value.unit, formatNumber(value.value)]));
     }
 
-    addComponentDetails(component: MemorialComponent) {
+    addComponentDetails(component: MemorialComponent, referenceUnit: string) {
         this.ensureSpace(48);
         this.addText(component.name, { bold: true, size: 8.5, color: COLORS.darkNavy });
         this.addKeyValueRows([
@@ -500,7 +502,7 @@ class PdfDocument {
             { title: "Nutriente", width: 176 },
             { title: "Un.", width: 40, align: "center" },
             { title: "Composição / 100 g", width: 98, align: "right" },
-            { title: "Contribuição / 100 g", width: 98, align: "right" },
+            { title: "Contribuição / 100 " + referenceUnit, width: 98, align: "right" },
             { title: "Contribuição / porção", width: CONTENT_WIDTH - 412, align: "right" },
         ], component.composition.map((item, index) => {
             const contributionPer100 = component.contributionPer100[index];
@@ -515,7 +517,7 @@ class PdfDocument {
         }));
     }
 
-    addMicronutrientContributionTable(components: MemorialComponent[]) {
+    addMicronutrientContributionTable(components: MemorialComponent[], referenceUnit: string) {
         const coreLabels = new Set(MEMORIAL_CORE_NUTRIENTS.map((item) => item.label));
         const rows = components.flatMap((component) => component.composition.flatMap((item, index) => {
             if (coreLabels.has(item.label)) return [];
@@ -539,7 +541,7 @@ class PdfDocument {
             { title: "Fonte na formulação", width: 104 },
             { title: "Teor da fonte / 100 g", width: 70, align: "right" },
             { title: "Qtd. da fonte / formulação", width: 60, align: "right" },
-            { title: "Contribuição / 100 g", width: 82, align: "right" },
+            { title: "Contribuição / 100 " + referenceUnit, width: 82, align: "right" },
             { title: "Contribuição / porção", width: CONTENT_WIDTH - 424, align: "right" },
         ], rows.length > 0 ? rows : [[
             "Não informado",
@@ -640,12 +642,12 @@ class PdfDocument {
     }
 }
 
-function addValueRows(document: PdfDocument, values: MemorialValue[]) {
+function addValueRows(document: PdfDocument, values: MemorialValue[], referenceUnit: string) {
     document.addTable([
         { title: "Nutriente", width: 145 },
         { title: "Un.", width: 35, align: "center" },
         { title: "Receita total", width: 75, align: "right" },
-        { title: "Por 100 g/ml", width: 75, align: "right" },
+        { title: "Por 100 " + referenceUnit, width: 75, align: "right" },
         { title: "Porção", width: 80, align: "right" },
         { title: "%VD*", width: CONTENT_WIDTH - 410, align: "right" },
     ], values.map((value) => [
@@ -658,11 +660,11 @@ function addValueRows(document: PdfDocument, values: MemorialValue[]) {
     ]));
 }
 
-function addTechnicalNutritionRows(document: PdfDocument, values: MemorialValue[], showDailyValue = true) {
+function addTechnicalNutritionRows(document: PdfDocument, values: MemorialValue[], referenceUnit: string, showDailyValue = true) {
     const columns: PdfTableColumn[] = [
         { title: "Nutriente", width: 190 },
         { title: "Un.", width: 42, align: "center" },
-        { title: "100 g/ml", width: 90, align: "right" },
+        { title: "100 " + referenceUnit, width: 90, align: "right" },
         { title: "Porção", width: showDailyValue ? 90 : CONTENT_WIDTH - 322, align: "right" },
         ...(showDailyValue ? [{ title: "%VD*", width: CONTENT_WIDTH - 412, align: "right" as const }] : []),
     ];
@@ -688,7 +690,7 @@ export function createMemorialPdf(data: MemorialDocumentData) {
         ["Grupo de alimento", data.foodGroup || "Não informado"],
         ["Produto sugerido", data.productSuggestion || "Não informado"],
         ["Grupo populacional", data.populationGroup || "Não informado"],
-        ["Base de cálculo", `100 ${data.portionUnit || "g"} e porção`],
+        ["Base de cálculo", `100 ${data.referenceUnit ?? data.portionUnit ?? "g"} e porção`],
     ]);
 
     document.addSection("Parâmetros utilizados");
@@ -697,7 +699,8 @@ export function createMemorialPdf(data: MemorialDocumentData) {
         ["Medida caseira", data.householdMeasure || "Não informada"],
         ["Conteúdo líquido / peso", data.netContent || "Não informado"],
         ["Porções por embalagem", data.servingsPerPackage || "Não informado"],
-        ["Massa total considerada", formatValue(data.totalWeight, data.portionUnit === "ml" ? "ml" : "g")],
+        ["Massa total considerada", formatValue(data.totalWeight, "g")],
+        ...(data.liquidDensity == null ? [] : [["Densidade do líquido", formatValue(data.liquidDensity, "g/mL")] as [string, string]]),
         ["Data de geração", formatDate(data.generatedAt)],
         ["Responsável pela geração", data.preparedBy || "Usuário autorizado"],
     ]);
@@ -721,19 +724,19 @@ export function createMemorialPdf(data: MemorialDocumentData) {
 
     document.addSection("Composição e contribuição nutricional");
     document.addText("Os valores abaixo apresentam a composição nutricional usada para cada componente e sua contribuição no produto final.", { size: 7.4, leading: 10, color: COLORS.muted });
-    for (const component of data.components) document.addComponentDetails(component);
+    for (const component of data.components) document.addComponentDetails(component, data.referenceUnit ?? data.portionUnit);
 
-    if (data.preparation) document.addCallout("Os valores por 100 g referem-se ao produto preparado; os valores por porção referem-se ao pó declarado. Os ingredientes adicionados no preparo não compõem essa porção.");
+    if (data.preparation) document.addCallout("Os valores por 100 " + (data.referenceUnit ?? "g") + " referem-se ao produto preparado; os valores por porção referem-se ao pó declarado. Os ingredientes adicionados no preparo não compõem essa porção.");
 
     document.addSection("Informação nutricional consolidada");
-    addValueRows(document, data.values);
+    addValueRows(document, data.values, data.referenceUnit ?? data.portionUnit);
     document.addText("* Percentual de valores diários fornecidos pela porção. Os valores brutos permanecem disponíveis para rastreabilidade; o arredondamento regulatório da tabela final ocorre em sua própria exportação.", { size: 7.1, leading: 9, color: COLORS.muted });
 
     if (data.manualMicronutrients && data.manualMicronutrients.length > 0) {
         const labels = data.manualMicronutrients
             .map((item) => `${item.label} (${item.unit})`)
             .join(", ");
-        document.addCallout(`Valores declarados manualmente por 100 g/ml: ${labels}. Esses valores substituem o cálculo derivado dos componentes e a coluna por porção é proporcional.`);
+        document.addCallout(`Valores declarados manualmente por 100 ${data.referenceUnit ?? data.portionUnit}: ${labels}. Esses valores substituem o cálculo derivado dos componentes e a coluna por porção é proporcional.`);
     }
 
     if (data.preparation) {
@@ -788,7 +791,7 @@ export function createTechnicalSheetPdf(data: MemorialDocumentData) {
         if (!sheet.hidden.includes("nutrition")) {
             document.addSection("Informação nutricional");
             document.addKeyValueRows([["Porções por embalagem", data.servingsPerPackage || "Não informado"], ["Porção", formatValue(data.portionSize, data.portionUnit || "g")], ["Medida caseira", data.householdMeasure || "Não informado"]]);
-            addTechnicalNutritionRows(document, data.values, data.showDailyValue !== false);
+            addTechnicalNutritionRows(document, data.values, data.referenceUnit ?? data.portionUnit, data.showDailyValue !== false);
             document.addText(data.showDailyValue === false ? "Valores calculados a partir da formulação salva." : "* Percentual de valores diários fornecidos pela porção. Valores calculados a partir da formulação salva.", { size: 7.1, leading: 9, color: COLORS.muted });
             for (const selection of sheet.laws.filter(law => law.section === "nutrition")) { const law = data.productLaws?.find(item => item.id === selection.id); if (law) document.addText(`${law.number} — ${law.title}${selection.note ? ` • ${selection.note}` : ""}`, { size: 8, leading: 11 }); }
         }
@@ -845,7 +848,7 @@ export function createTechnicalSheetPdf(data: MemorialDocumentData) {
         ["Porção", formatValue(data.portionSize, data.portionUnit || "g")],
         ["Medida caseira", data.householdMeasure || "Não informado"],
     ]);
-    addTechnicalNutritionRows(document, data.values);
+    addTechnicalNutritionRows(document, data.values, data.referenceUnit ?? data.portionUnit, data.showDailyValue !== false);
     document.addText("* Percentual de valores diários fornecidos pela porção. Os valores são consolidados a partir da formulação salva.", { size: 7.1, leading: 9, color: COLORS.muted });
 
     document.addSection("05 • Apresentação e logística");

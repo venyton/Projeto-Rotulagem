@@ -26,6 +26,7 @@ import {
   isRegulatoryCategory,
   shouldShowDailyValue,
 } from "@/features/tables/domain/regulatory-declarations";
+import { MISSING_LIQUID_DENSITY, parseLiquidDensity, resolveLabelReferenceUnit, type LabelBasisUnit } from "@/features/tables/domain/units";
 import { isSafeResourceId } from "@/lib/validation/identifiers";
 import { isValidExactQuantity } from "@/features/tables/domain/exact-quantity";
 import { decimalText } from "@/features/tables/domain/decimal-display";
@@ -172,6 +173,13 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
     isAddedSugar: item.isAddedSugar,
   }));
   const usePreparation = uiState.enablePreparationSimulator === true;
+  const referenceUnit = resolveLabelReferenceUnit(table.uom, uiState);
+  const portionUnit: LabelBasisUnit = usePreparation ? "g" : referenceUnit;
+  const gramsPerReferenceUnit = referenceUnit === "ml" ? parseLiquidDensity(uiState.liquidDensity) : 1;
+  if (gramsPerReferenceUnit === null) return { ok: false, error: MISSING_LIQUID_DENSITY } as const;
+  if (!usePreparation && referenceUnit === "ml" && table.uom !== "ml") {
+    return { ok: false, error: "Confira a porção em mL e salve os dados do produto antes de exportar." } as const;
+  }
   const references = readPreparationReferences(usePreparation ? uiState.preparationIngredients : []);
   if (!references) return { ok: false, error: "Dados de preparo persistidos são inválidos." } as const;
   const preparationIngredients = await resolvePreparationIngredients(
@@ -192,12 +200,12 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
   const category = isRegulatoryCategory(uiState.regulatoryCategory) ? uiState.regulatoryCategory : uiState.isSupplement === true ? "supplement" : "general-food";
   const calculationIngredients = usePreparation ? [...ingredients, ...preparationIngredients] : ingredients;
   const historical = reconcileHistoricalConstituents(extraConstituents.map((item) => ({ ...item, unit: item.unit ?? "g" })), calculationIngredients.map(({ ingredient }) => ingredient.customNutrients), uiState.enablePreparationSimulator === true);
-  const energyIssues = [
+  const energyIssues = [...new Set([
     ...getEnergyCalculationIssues(calculationIngredients, category),
     ...getReviewedEnergyIssues(calculationIngredients),
     ...historical.issues,
     ...(historical.accepted.some(({ name }) => isEnergyConstituent(name)) ? ["Revise os componentes energéticos antigos antes de exportar."] : []),
-  ];
+  ])];
   if (energyIssues.length) return { ok: false, error: `Não foi possível determinar o valor energético: ${energyIssues.join(" ")}` } as const;
   const totalSugarsIssues = getTotalSugarsIssues(calculationIngredients);
   if (totalSugarsIssues.length) return { ok: false, error: `Não foi possível determinar os açúcares totais: ${totalSugarsIssues.join(" ")}` } as const;
@@ -209,10 +217,11 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
         powderBatchWeight,
         readyPortionSize,
         finalYield,
+        preparedGramsPerUnit: gramsPerReferenceUnit,
         preparationInstructions: readText(uiState.preparationInstructions, 2_000),
         category,
       })
-    : calculateRecipe(ingredients, table.portion, historical.accepted, category);
+    : calculateRecipe(ingredients, table.portion, historical.accepted, category, gramsPerReferenceUnit);
   const result = includeHistoricalConstituents(applyManualMicronutrientOverrides(calculated, uiState.manualMicronutrients, table.portion), historical.accepted, table.portion);
 
   return {
@@ -228,6 +237,9 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
       finalYield,
       powderPortionSize,
       usePreparation,
+      referenceUnit,
+      portionUnit,
+      gramsPerReferenceUnit,
       result,
     },
   } as const;
@@ -236,7 +248,7 @@ export async function loadAuthoritativeTableCalculation(tableId: string, organiz
 export async function loadAuthoritativeExportBody(tableId: string, organizationId: string) {
   const authority = await loadAuthoritativeTableCalculation(tableId, organizationId);
   if (!authority.ok) return authority;
-  const { table, uiState, extraConstituents, result } = authority.data;
+  const { table, uiState, extraConstituents, result, referenceUnit, portionUnit } = authority.data;
   const category = isRegulatoryCategory(uiState.regulatoryCategory) ? uiState.regulatoryCategory : uiState.isSupplement === true ? "supplement" : "general-food";
   const isSupplement = category === "supplement";
   const automaticServings = calculateServingsPerPackage(table.portion, table.packageContent || 0);
@@ -250,6 +262,8 @@ export async function loadAuthoritativeExportBody(tableId: string, organizationI
     per100g: result.per100g,
     perPortion: result.perPortion,
     portionSize: table.portion,
+    portionUnit,
+    referenceUnit,
     householdMeasure: table.householdMeasure,
     popGroup: table.popGroup,
     isSupplement,

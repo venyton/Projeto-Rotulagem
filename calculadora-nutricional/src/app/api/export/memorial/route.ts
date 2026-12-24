@@ -265,6 +265,7 @@ function buildComponent(
     source: string,
     totalWeight: number,
     portionSize: number,
+    gramsPerReferenceUnit: number,
     prepared: {
         finalYield: number;
         powderTotalWeight: number;
@@ -277,14 +278,13 @@ function buildComponent(
     const composition = calculateRecipe([item], 100).per100g;
     const powderWeight = prepared?.powderTotalWeight || 1;
     const finalWeight = (prepared ? prepared.finalYield : totalWeight) || 1;
-    const per100Factor = prepared
-        ? (prepared.isPowder ? item.quantity * prepared.powderBatchWeight / powderWeight : item.quantity) / finalWeight
-        : item.quantity / finalWeight;
+    const per100Factor = (prepared?.isPowder ? item.quantity * prepared.powderBatchWeight / powderWeight : item.quantity)
+        * gramsPerReferenceUnit / finalWeight;
     const perPortionFactor = prepared
         ? (prepared.isPowder
             ? (item.quantity * prepared.powderPortionSize) / (100 * powderWeight)
             : 0)
-        : (item.quantity * portionSize) / (100 * finalWeight);
+        : per100Factor * portionSize / 100;
     const usedQuantity = prepared?.isPowder
         ? item.quantity * prepared.powderBatchWeight / powderWeight
         : item.quantity;
@@ -378,12 +378,13 @@ function buildVerification(
     components: MemorialComponent[],
     per100g: CalculatedNutrients,
     totalWeight: number,
+    gramsPerReferenceUnit: number,
 ): MemorialDocumentData["verification"] {
     const formulationPercent = components.reduce((sum, component) => sum + component.percentage, 0);
     const energySummedPer100 = totalWeight > 0
         ? components.reduce((sum, component) => {
             const energy = component.composition.find((item) => item.label === "Valor energético")?.value || 0;
-            return sum + energy * component.quantity / totalWeight;
+            return sum + energy * component.quantity * gramsPerReferenceUnit / totalWeight;
         }, 0)
         : 0;
     const energyEstimatedPer100 = nutrientNumber(per100g, "energy");
@@ -455,6 +456,9 @@ export async function GET(req: NextRequest) {
             finalYield: preparationFinalYield,
             powderPortionSize: preparationPowderPortionSize,
             usePreparation: canUsePreparation,
+            referenceUnit,
+            portionUnit,
+            gramsPerReferenceUnit,
             result: calculation,
         } = authority.data;
         const manualMicronutrients = normalizeManualMicronutrients(uiState.manualMicronutrients);
@@ -477,6 +481,7 @@ export async function GET(req: NextRequest) {
                 readText(table.items[index]?.source, 200) || getIngredientSourceLabel(item.ingredient),
                 totalWeight,
                 table.portion,
+                gramsPerReferenceUnit,
                 canUsePreparation
                     ? {
                         finalYield: preparationFinalYield,
@@ -494,6 +499,7 @@ export async function GET(req: NextRequest) {
                     getIngredientSourceLabel(item.ingredient),
                     totalWeight,
                     table.portion,
+                    gramsPerReferenceUnit,
                     {
                         finalYield: preparationFinalYield,
                         powderTotalWeight,
@@ -507,14 +513,13 @@ export async function GET(req: NextRequest) {
         ];
 
         const popGroup = table.popGroup as PopGroup;
-        const values = buildResultValues(calculation.per100g, calculation.perPortion, totalWeight, selectedMicronutrients, popGroup, Boolean(uiState.isSupplement));
+        const values = buildResultValues(calculation.per100g, calculation.perPortion, totalWeight / gramsPerReferenceUnit, selectedMicronutrients, popGroup, Boolean(uiState.isSupplement));
         const selectedForLabel = new Set(Array.isArray(uiState.selectedNutrients) ? uiState.selectedNutrients.filter((item): item is string => typeof item === "string") : []);
-        const labelValues = buildResultValues(calculation.per100g, calculation.perPortion, totalWeight, selectedForLabel, popGroup, Boolean(uiState.isSupplement));
+        const labelValues = buildResultValues(calculation.per100g, calculation.perPortion, totalWeight / gramsPerReferenceUnit, selectedForLabel, popGroup, Boolean(uiState.isSupplement));
         const knownLabelCount = MEMORIAL_CORE_NUTRIENTS.length + MEMORIAL_MICRONUTRIENTS.filter(item => selectedForLabel.has(item.key)).length;
         const rawExtras = Array.isArray(uiState.extraConstituents) ? uiState.extraConstituents.flatMap(item => isRecord(item) ? [{ name: readText(item.name, 120) }] : []) : [];
         const extras = selectedConstituentRows(rawExtras, calculation.per100g, calculation.perPortion);
         const technicalValues = [...labelValues.slice(0, knownLabelCount), ...extras.map(item => ({ label: item.name, unit: item.unit, totalRecipe: 0, per100: item.per100 ?? 0, perPortion: item.portion ?? 0, display100: item.per100 === undefined ? "-" : formatOptionalNutrient(item.per100, item.unit), displayPortion: item.portion === undefined ? "-" : formatOptionalNutrient(item.portion, item.unit), dailyValuePercent: "-" }))];
-        const portionUnit = table.uom === "ml" ? "ml" : "g";
         const selectedGroup = readText(uiState.selectedGroup, 120) || readText(table.suggestedFoodGroup, 120);
         const selectedProduct = readText(uiState.selectedProduct, 160) || readText(table.suggestedProduct, 160);
         const regulatoryCategory = readText(uiState.regulatoryCategory, 80) || (uiState.isSupplement ? "supplement" : "general-food");
@@ -563,6 +568,8 @@ export async function GET(req: NextRequest) {
             populationGroup: POPULATION_LABELS[table.popGroup as PopGroup] || table.popGroup,
             portionSize: readPositiveNumber(table.portion),
             portionUnit,
+            referenceUnit,
+            liquidDensity: referenceUnit === "ml" ? gramsPerReferenceUnit : undefined,
             householdMeasure: readText(table.householdMeasure, 160),
             netContent: packageContent > 0 ? `${packageContent} ${portionUnit}` : "",
             servingsPerPackage: readText(table.servingsPerPackage, 80),
@@ -576,7 +583,7 @@ export async function GET(req: NextRequest) {
             showDailyValue: shouldShowDailyValue(isRegulatoryCategory(regulatoryCategory) ? regulatoryCategory : "general-food"),
             productSheet,
             productLaws,
-            verification: buildVerification(components, calculation.per100g, totalWeight),
+            verification: buildVerification(components, calculation.per100g, totalWeight, gramsPerReferenceUnit),
             additionalConstituents: [],
             manualMicronutrients: MICRONUTRIENTS.flatMap((nutrient) => (
                 manualMicronutrients[nutrient.name]

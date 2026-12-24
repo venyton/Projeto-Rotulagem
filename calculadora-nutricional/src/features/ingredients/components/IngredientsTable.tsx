@@ -34,6 +34,25 @@ import type { CustomIngredientListDto } from "@/features/ingredients/domain/ingr
 
 export type IngredientTableRow = CustomIngredientListDto;
 
+const comparisonColumns = [
+    { key: "energy", label: "Energia", unit: "kcal" },
+    { key: "carbs", label: "Carboidratos", unit: "g" },
+    { key: "sugarTotal", label: "Açúcares totais", unit: "g" },
+    { key: "sugarAdded", label: "Açúcares adicionados", unit: "g" },
+    { key: "protein", label: "Proteínas", unit: "g" },
+    { key: "fatTotal", label: "Gorduras totais", unit: "g" },
+    { key: "fatSat", label: "Gorduras saturadas", unit: "g" },
+    { key: "fatTrans", label: "Gorduras trans", unit: "g" },
+    { key: "fiber", label: "Fibras alimentares", unit: "g" },
+    { key: "sodium", label: "Sódio", unit: "mg" },
+] as const;
+
+const nutrientFormat = new Intl.NumberFormat("pt-BR", { maximumSignificantDigits: 15 });
+
+function formatComparisonValue(value: number | null | undefined) {
+    return value == null ? "—" : nutrientFormat.format(value);
+}
+
 export function IngredientsTable({
     ingredients,
     canExport = false,
@@ -45,6 +64,7 @@ export function IngredientsTable({
     const [searchQuery, setSearchQuery] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<IngredientTableRow | null>(null);
     const [deleting, setDeleting] = useState(false);
+    const visibleIngredients = ingredients.filter(ingredient => ingredient.name.toLowerCase().includes(searchQuery.toLowerCase()));
 
     const handleExport = async () => {
         if (!canExport) return;
@@ -120,13 +140,14 @@ export function IngredientsTable({
         <Card>
             <CardHeader className="border-b">
                 <CardTitle>Ingredientes cadastrados</CardTitle>
-                <CardDescription>Busque, revise, importe ou exporte sua base de ingredientes.</CardDescription>
+                <CardDescription>Valores por 100 g de ingrediente. O traço indica dado não informado.</CardDescription>
                 <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:items-center">
                     <InputGroup className="w-full sm:max-w-xs">
                         <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
                         <InputGroupInput
                             type="search"
                             placeholder="Buscar ingrediente..."
+                            aria-label="Buscar ingrediente cadastrado"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                         />
@@ -143,35 +164,47 @@ export function IngredientsTable({
 
             <CardContent className="overflow-x-auto px-0">
                 <Table>
-                    <TableHeader className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
-                        <TableRow className="hover:bg-transparent">
-                            <TableHead className="w-[300px] h-12 font-semibold">Nome</TableHead>
-                            <TableHead className="h-12 font-semibold">Energia (kcal)</TableHead>
-                            <TableHead className="h-12 font-semibold">Carboidratos (g)</TableHead>
-                            <TableHead className="h-12 font-semibold">Proteínas (g)</TableHead>
-                            <TableHead className="h-12 font-semibold">Gord. Totais (g)</TableHead>
-                            <TableHead className="h-12 font-semibold">Sódio (mg)</TableHead>
-                            <TableHead className="w-[100px] h-12 font-semibold">Ações</TableHead>
+                    <TableHeader>
+                        <TableRow>
+                            <TableHead scope="col" className="min-w-32">Ingrediente</TableHead>
+                            {comparisonColumns.map(({ key, label, unit }) => (
+                                <TableHead key={key} scope="col" className="hidden h-auto whitespace-normal py-2 text-right xl:table-cell">
+                                    {label} <span className="block">({unit})</span>
+                                </TableHead>
+                            ))}
+                            <TableHead scope="col" className="w-px">Ações</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
-                        {ingredients.filter(ing => ing.name.toLowerCase().includes(searchQuery.toLowerCase())).length === 0 ? (
+                        {visibleIngredients.length === 0 ? (
                             <TableRow>
-                                <TableCell colSpan={7} className="text-center h-24">
-                                    Nenhum ingrediente cadastrado. Importe ou adicione o primeiro!
+                                <TableCell colSpan={comparisonColumns.length + 2} className="h-24 whitespace-normal text-center">
+                                    {ingredients.length ? "Nenhum ingrediente corresponde à busca." : "Adicione ou importe seu primeiro ingrediente."}
                                 </TableCell>
                             </TableRow>
                         ) : (
-                            ingredients.filter(ing => ing.name.toLowerCase().includes(searchQuery.toLowerCase())).map((ingredient) => (
-                                <TableRow key={ingredient.id} className="transition-colors hover:bg-muted/30">
-                                    <TableCell className="font-medium">{ingredient.name}</TableCell>
-                                    <TableCell>{ingredient.energy}</TableCell>
-                                    <TableCell>{ingredient.carbs}</TableCell>
-                                    <TableCell>{ingredient.protein}</TableCell>
-                                    <TableCell>{ingredient.fatTotal}</TableCell>
-                                    <TableCell>{ingredient.sodium}</TableCell>
-                                    <TableCell>
-                                        <div className="flex gap-2">
+                            visibleIngredients.map((ingredient) => (
+                                <TableRow key={ingredient.id}>
+                                    <TableCell className="whitespace-normal align-top">
+                                        <span className="break-words font-medium">{ingredient.name}</span>
+                                        <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3 xl:hidden">
+                                            {comparisonColumns.map(({ key, label, unit }) => (
+                                                <div key={key} className="flex flex-wrap justify-between gap-x-2 text-xs">
+                                                    <dt className="text-muted-foreground">{label}</dt>
+                                                    <dd className="tabular-nums">
+                                                        {ingredient[key] == null ? <span aria-label="Não informado">—</span> : formatComparisonValue(ingredient[key]) + " " + unit}
+                                                    </dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </TableCell>
+                                    {comparisonColumns.map(({ key }) => (
+                                        <TableCell key={key} className="hidden text-right tabular-nums xl:table-cell">
+                                            {ingredient[key] == null ? <span aria-label="Não informado">—</span> : formatComparisonValue(ingredient[key])}
+                                        </TableCell>
+                                    ))}
+                                    <TableCell className="align-top">
+                                        <div className="flex flex-col gap-1 sm:flex-row">
                                             <InspectIngredientDialog ingredient={ingredient} />
                                             <Button
                                                 variant="ghost"

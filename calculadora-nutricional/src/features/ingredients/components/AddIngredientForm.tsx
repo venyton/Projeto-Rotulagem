@@ -140,6 +140,11 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
         return parsed.success ? parsed.data : { status: "unknown" };
     });
 
+    const [compositionAnswered, setCompositionAnswered] = useState(() => {
+        const parsed = energyCompositionSchema.safeParse(initialData?.energyComposition);
+        return parsed.success && parsed.data.status !== "unknown";
+    });
+
     // Dynamic custom nutrients
     const [customNutrients, setCustomNutrients] = useState<Record<string, { value: number; unit: string }>>(
         readInitialCustomNutrients(initialData?.customNutrients)
@@ -152,6 +157,7 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
         const result = await updateAction(previous, data);
         if (result.success && !initialData?.id) {
             setEnergyComposition({ status: "unknown" });
+            setCompositionAnswered(false);
             setCustomNutrients({});
             setNewCustomName("");
             setNewCustomValue("");
@@ -242,10 +248,6 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
                                 <FieldGroup className={nutrientGridClass}>
                                     {MACRONUTRIENTS.map(renderNutrientField)}
                                 </FieldGroup>
-                                <details className="rounded-md border p-3">
-                                    <summary className="cursor-pointer text-sm font-medium">Outras gorduras e colesterol</summary>
-                                    <FieldGroup className={`${nutrientGridClass} mt-3`}>{OPTIONAL_FATS.map(renderNutrientField)}</FieldGroup>
-                                </details>
                                 <FieldGroup className={nutrientGridClass}>
                                     {renderNutrientField(FIBER)}
                                     <Field className="gap-1.5">
@@ -261,31 +263,42 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
                                                 setEnergyComposition(current => ({ ...current, solubleFiber: value === "" ? undefined : Number(value) }));
                                             }}
                                         />
-                                        <FieldDescription id="ingredient-soluble-fiber-help">Deixe vazio se desconhecida. Informe 0 se a ausência estiver confirmada.</FieldDescription>
+                                        <FieldDescription id="ingredient-soluble-fiber-help">Informe a parte solúvel da fibra total. Digite 0 se a ficha confirmar a ausência ou deixe em branco se o teor for desconhecido.</FieldDescription>
                                     </Field>
                                     {renderNutrientField(SODIUM)}
                                 </FieldGroup>
-                                <details className="rounded-md border p-3">
-                                    <summary className="cursor-pointer text-sm font-medium">Vitaminas e minerais</summary>
-                                    <FieldGroup className={`${nutrientGridClass} mt-3`}>{VITAMINS_AND_MINERALS.map(renderNutrientField)}</FieldGroup>
-                                </details>
 
                                 <FieldGroup>
                                     <Field>
-                                        <FieldLabel htmlFor="energy-composition-status">Componentes com fator energético específico</FieldLabel>
-                                        <NativeSelect id="energy-composition-status" value={energyComposition.status} onChange={(event) => {
+                                        <FieldLabel htmlFor="energy-composition-status">Componentes com fator energético específico *</FieldLabel>
+                                        <NativeSelect
+                                            id="energy-composition-status"
+                                            name="energyCompositionStatus"
+                                            required
+                                            aria-describedby="energy-composition-help"
+                                            value={compositionAnswered ? energyComposition.status : ""}
+                                            onInvalid={(event) => {
+                                                const control = event.currentTarget;
+                                                setActiveTab("nutrients");
+                                                requestAnimationFrame(() => control.focus());
+                                            }}
+                                            onChange={(event) => {
                                             const status = event.target.value;
+                                            setCompositionAnswered(status !== "");
                                             setEnergyComposition(current => {
                                                 const solubleFiber = current.solubleFiber;
                                                 if (status === "present") return { status, complete: false, components: {}, polydextroseInSolubleFiber: "unknown", solubleFiber };
                                                 return { status: status === "absent" ? "absent" : "unknown", solubleFiber };
                                             });
                                         }}>
-                                            <NativeSelectOption value="unknown">Não informado</NativeSelectOption>
+                                            <NativeSelectOption value="" disabled>Selecione conforme a ficha técnica</NativeSelectOption>
+                                            <NativeSelectOption value="unknown">Ficha técnica sem informação</NativeSelectOption>
                                             <NativeSelectOption value="absent">Não contém</NativeSelectOption>
                                             <NativeSelectOption value="present">Contém</NativeSelectOption>
                                         </NativeSelect>
-                                        <p className="text-sm text-muted-foreground">Confira a ficha técnica para registrar a composição.</p>
+                                        <FieldDescription id="energy-composition-help">
+                                            Confira polióis, tagatose, polidextrose, álcool e ácidos orgânicos. Uma ficha sem informação deixa a revisão pendente para exportar o rótulo.
+                                        </FieldDescription>
                                     </Field>
                                     {energyComposition.status === "present" && <>
                                         <p className="text-sm">Informe em gramas por 100 g de ingrediente; campos vazios permanecem desconhecidos.</p>
@@ -313,6 +326,14 @@ export function AddIngredientForm({ initialData, trigger, open: controlledOpen, 
                                     </>}
                                 </FieldGroup>
 
+                                <details className="rounded-md border p-3">
+                                    <summary className="cursor-pointer text-sm font-medium">Outras gorduras e colesterol</summary>
+                                    <FieldGroup className={`${nutrientGridClass} mt-3`}>{OPTIONAL_FATS.map(renderNutrientField)}</FieldGroup>
+                                </details>
+                                <details className="rounded-md border p-3">
+                                    <summary className="cursor-pointer text-sm font-medium">Vitaminas e minerais</summary>
+                                    <FieldGroup className={`${nutrientGridClass} mt-3`}>{VITAMINS_AND_MINERALS.map(renderNutrientField)}</FieldGroup>
+                                </details>
                                 <details className="rounded-md border p-3">
                                     <summary className="cursor-pointer text-sm font-medium">Outros constituintes</summary>
                                     <section className="mt-3 flex flex-col gap-3">

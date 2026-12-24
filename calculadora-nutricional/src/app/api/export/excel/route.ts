@@ -102,9 +102,13 @@ function getServingsValue(servingsPerPackage?: string) {
   return text || "Cerca de ...";
 }
 
-function getPortionLine(portionSize: number, householdMeasure: string) {
-  const measure = householdMeasure?.trim() || "medida caseira";
-  return `Porção: ${portionSize} g (${measure})`;
+function getPortionLine(body: ExportBody) {
+  const measure = body.householdMeasure.trim() || "medida caseira";
+  return `Porção: ${getPortionHeader(body)} (${measure})`;
+}
+
+function getPortionHeader(body: ExportBody) {
+  return String(body.portionSize).replace(".", ",") + " " + (body.portionUnit ?? "g");
 }
 
 function getVdReference(vdr: ReturnType<typeof withFallbackVdr>, key: keyof CalculatedNutrients) {
@@ -224,8 +228,8 @@ function setMicrosMetadata(cells: CellValueMap, micros: SelectedMicroRow[]) {
 function fillVertical(cells: CellValueMap, body: ExportBody, n: NutrientMap, micros: SelectedMicroRow[]) {
   const rows = nutrientRows(n);
   setCell(cells, "C8", `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "C9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "E11", `${body.portionSize} g`);
+  setCell(cells, "C9", getPortionLine(body));
+  setCell(cells, "E11", `${getPortionHeader(body)}`);
 
   rows.forEach((values, index) => {
     const row = 12 + index;
@@ -241,9 +245,9 @@ function fillHorizontal(cells: CellValueMap, body: ExportBody, n: NutrientMap, m
   const rows = nutrientRows(n);
   setCell(cells, "C10", `Porções por emb.: ${getServingsValue(body.servingsPerPackage)}`);
   setCell(cells, "C11", "");
-  setCell(cells, "C12", `Porção: ${body.portionSize} g`);
+  setCell(cells, "C12", `Porção: ${getPortionHeader(body)}`);
   setCell(cells, "C13", `(${body.householdMeasure?.trim() || "medida caseira"})`);
-  setCell(cells, "G8", `${body.portionSize} g`);
+  setCell(cells, "G8", `${getPortionHeader(body)}`);
 
   rows.forEach((values, index) => {
     const row = 9 + index;
@@ -263,10 +267,10 @@ function fillVerticalQuebrado(cells: CellValueMap, body: ExportBody, n: Nutrient
   setCell(
     cells,
     "C8",
-    `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)} ● ${getPortionLine(body.portionSize, body.householdMeasure)}`
+    `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)} ● ${getPortionLine(body)}`
   );
-  setCell(cells, "E10", `${body.portionSize} g`);
-  setCell(cells, "J10", `${body.portionSize} g`);
+  setCell(cells, "E10", `${getPortionHeader(body)}`);
+  setCell(cells, "J10", `${getPortionHeader(body)}`);
 
   left.forEach((values, index) => {
     const row = 11 + index;
@@ -291,10 +295,10 @@ function fillHorizontalQuebrado(cells: CellValueMap, body: ExportBody, n: Nutrie
   const right = rows.slice(5);
 
   setCell(cells, "C10", `Porções por emb.: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "C11", `Porção: ${body.portionSize} g`);
+  setCell(cells, "C11", `Porção: ${getPortionHeader(body)}`);
   setCell(cells, "C12", `(${body.householdMeasure?.trim() || "medida caseira"})`);
-  setCell(cells, "G8", `${body.portionSize} g`);
-  setCell(cells, "L8", `${body.portionSize} g`);
+  setCell(cells, "G8", `${getPortionHeader(body)}`);
+  setCell(cells, "L8", `${getPortionHeader(body)}`);
 
   left.forEach((values, index) => {
     const row = 9 + index;
@@ -317,7 +321,7 @@ function fillLinear(cells: CellValueMap, body: ExportBody, n: NutrientMap, micro
   setCell(
     cells,
     "C8",
-    `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)} ● ${getPortionLine(body.portionSize, body.householdMeasure)}`
+    `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)} ● ${getPortionLine(body)}`
   );
 
   const microsPhrase =
@@ -328,7 +332,7 @@ function fillLinear(cells: CellValueMap, body: ExportBody, n: NutrientMap, micro
       : "";
 
   const text =
-    `Por 100 g ou ml (${body.portionSize} g, % VD*): Valor energético ${n.energy.per100} kcal (${n.energy.portion} kcal, ${n.energy.vdPortion}%) ● ` +
+    `Por 100 ${body.referenceUnit ?? "g"} (${getPortionHeader(body)}, % VD*): Valor energético ${n.energy.per100} kcal (${n.energy.portion} kcal, ${n.energy.vdPortion}%) ● ` +
     `Carboidratos ${n.carbs.per100} g (${n.carbs.portion} g, ${n.carbs.vdPortion}%), dos quais Açúcares totais ${n.sugarTotal.per100} g (${n.sugarTotal.portion} g), ` +
     `Açúcares adicionados ${n.sugarAdded.per100} g (${n.sugarAdded.portion} g, ${n.sugarAdded.vdPortion}%) ● Proteínas ${n.protein.per100} g (${n.protein.portion} g, ${n.protein.vdPortion}%) ● ` +
     `Gorduras totais ${n.fatTotal.per100} g (${n.fatTotal.portion} g, ${n.fatTotal.vdPortion}%), das quais Gorduras saturadas ${n.fatSat.per100} g (${n.fatSat.portion} g, ${n.fatSat.vdPortion}%), ` +
@@ -347,10 +351,10 @@ function fillAgregado(cells: CellValueMap, body: ExportBody, n: NutrientMap, mic
   setCell(cells, "I7", `${title} (comparativo)`);
   setCell(cells, "E8", `Porções por emb.: ${getServingsValue(body.servingsPerPackage)}`);
   setCell(cells, "I8", `Porções por emb.: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "E9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "I9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "F11", `${body.portionSize} g`);
-  setCell(cells, "J11", `${body.portionSize} g`);
+  setCell(cells, "E9", getPortionLine(body));
+  setCell(cells, "I9", getPortionLine(body));
+  setCell(cells, "F11", `${getPortionHeader(body)}`);
+  setCell(cells, "J11", `${getPortionHeader(body)}`);
 
   rows.forEach((values, index) => {
     const row = 12 + index;
@@ -368,8 +372,8 @@ function fillAgregado(cells: CellValueMap, body: ExportBody, n: NutrientMap, mic
 
 function fillSimplificado(cells: CellValueMap, body: ExportBody, n: NutrientMap, micros: SelectedMicroRow[]) {
   setCell(cells, "C8", `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "C9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "E11", `${body.portionSize} g`);
+  setCell(cells, "C9", getPortionLine(body));
+  setCell(cells, "E11", `${getPortionHeader(body)}`);
 
   setCell(cells, "D12", n.carbs.per100);
   setCell(cells, "E12", n.carbs.portion);
@@ -391,8 +395,8 @@ function fillAdicao(cells: CellValueMap, body: ExportBody, n: NutrientMap, micro
   const rows = nutrientRows(n);
 
   setCell(cells, "C8", `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "C9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "E11", `${body.portionSize} g`);
+  setCell(cells, "C9", getPortionLine(body));
+  setCell(cells, "E11", `${getPortionHeader(body)}`);
 
   rows.forEach((values, index) => {
     const row = 12 + index;
@@ -408,7 +412,7 @@ function fill100(cells: CellValueMap, body: ExportBody, n: NutrientMap, micros: 
   const rows = nutrientRows(n);
 
   setCell(cells, "C8", `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "C9", getPortionLine(body.portionSize, body.householdMeasure));
+  setCell(cells, "C9", getPortionLine(body));
 
   rows.forEach((values, index) => {
     const row = 12 + index;
@@ -423,8 +427,8 @@ function fillSuplemento(cells: CellValueMap, body: ExportBody, n: NutrientMap, m
   const rows = nutrientRows(n);
 
   setCell(cells, "C8", `Porções por embalagem: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "C9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "D11", `${body.portionSize} g`);
+  setCell(cells, "C9", getPortionLine(body));
+  setCell(cells, "D11", `${getPortionHeader(body)}`);
 
   rows.forEach((values, index) => {
     const row = 12 + index;
@@ -450,10 +454,10 @@ function fillSuplementoPopulacional(
 
   setCell(cells, "E8", `Porções por emb.: ${getServingsValue(body.servingsPerPackage)}`);
   setCell(cells, "H8", `Porções por emb.: ${getServingsValue(body.servingsPerPackage)}`);
-  setCell(cells, "E9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "H9", getPortionLine(body.portionSize, body.householdMeasure));
-  setCell(cells, "E11", `${body.portionSize} g`);
-  setCell(cells, "H11", `${body.portionSize} g`);
+  setCell(cells, "E9", getPortionLine(body));
+  setCell(cells, "H9", getPortionLine(body));
+  setCell(cells, "E11", `${getPortionHeader(body)}`);
+  setCell(cells, "H11", `${getPortionHeader(body)}`);
 
   rowsSelected.forEach((values, index) => {
     const row = 12 + index;
@@ -519,6 +523,14 @@ export async function generateExcelBuffer(exportBody: ExportBody) {
     const sheet = workbook.getWorksheet(sheetName);
     if (!sheet) continue;
 
+    // The official workbook supplies the reference headers in each model.
+    if (exportBody.referenceUnit === "ml") {
+      sheet.eachRow(row => row.eachCell(cell => {
+        if (typeof cell.value === "string" && /^100 g(?:\*\*)?$/.test(cell.value)) {
+          cell.value = cell.value.replace("100 g", "100 ml");
+        }
+      }));
+    }
     for (const [ref, value] of Object.entries(cellValues)) {
       sheet.getCell(ref).value = value;
     }
@@ -597,6 +609,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: authoritative.error }, { status: 400 });
     }
     const exportBody = authoritative.data;
+    if (req.headers.get("accept") === "application/json") {
+      return NextResponse.json(exportBody, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const buffer = await generateExcelBuffer(exportBody);
     if (buffer.byteLength > getRuntimeResponseBodyLimitBytes(25)) {
       return NextResponse.json({ error: "Arquivo de exportação excede o limite suportado pelo ambiente." }, { status: 413 });
