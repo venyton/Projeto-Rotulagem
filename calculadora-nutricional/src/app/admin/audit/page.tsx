@@ -109,9 +109,9 @@ export default async function PlatformAuditPage() {
                 </TableBody>
               </Table>
             </div>
-            <div className="grid gap-3 lg:hidden">
+            <div className="grid grid-cols-1 gap-3 lg:hidden">
               {events.map((event) => (
-                <Card key={event.id}>
+                <Card key={event.id} className="[overflow-wrap:anywhere]">
                   <CardHeader>
                     <CardTitle>{event.action}</CardTitle>
                     <CardDescription>{formatDate(event.createdAt)} · {event.user?.email || "Sistema"}</CardDescription>
@@ -123,8 +123,8 @@ export default async function PlatformAuditPage() {
                     </div>
                     <p><span className="text-muted-foreground">Permissão:</span> {event.permission}</p>
                     <p><span className="text-muted-foreground">Alvo:</span> {event.targetId || event.targetType || "—"}</p>
-                    <p className="truncate text-muted-foreground">Correlação: {event.correlationId || "—"}</p>
-                    <p className="truncate text-muted-foreground">Acesso temporário: {event.privilegedSessionId || "—"}</p>
+                    <p className="text-muted-foreground">Correlação: {event.correlationId || "—"}</p>
+                    <p className="text-muted-foreground">Acesso temporário: {event.privilegedSessionId || "—"}</p>
                   </CardContent>
                 </Card>
               ))}
