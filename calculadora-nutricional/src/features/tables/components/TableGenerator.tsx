@@ -62,6 +62,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import {
     Dialog,
     DialogClose,
@@ -1887,6 +1888,7 @@ export function TableGenerator({
     const savedDocumentsNeedSave = !tableId || hasUnsavedChanges || saving;
     const canShowExportActions = canExport && !!result && !generationBlocker;
     const fileExportDisabled = exportBlocked || exportingFiles || saving;
+    const showLivePreview = editorStep === "product" || editorStep === "formula";
     const renderPreviewLabel = (id: string) => result && (
         <NutritionalLabel
             id={id}
@@ -1905,6 +1907,39 @@ export function TableGenerator({
             previewType={previewTableType}
             totalSugarsUnavailable={totalSugarsIssues.length > 0}
         />
+    );
+
+    const renderLivePreview = (labelId: string) => generationBlocker || !result ? (
+        <Empty className="p-4">
+            <EmptyHeader>
+                <EmptyTitle>Prévia aguardando dados</EmptyTitle>
+                <EmptyDescription>{generationBlocker || "Aguarde o cálculo da tabela."}</EmptyDescription>
+            </EmptyHeader>
+        </Empty>
+    ) : (
+        <div className="flex min-w-0 flex-col gap-3">
+            {exportBlocked && (
+                <Alert variant="destructive">
+                    <AlertTitle>Prévia provisória</AlertTitle>
+                    <AlertDescription>Revise as pendências da formulação antes de usar a tabela no rótulo.</AlertDescription>
+                </Alert>
+            )}
+            <div
+                role="region"
+                aria-label="Modelo da tabela nutricional"
+                tabIndex={0}
+                className="min-w-0 overflow-x-auto p-1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            >
+                <div className="flex w-max min-w-full justify-center">
+                    {renderPreviewLabel(labelId)}
+                </div>
+            </div>
+            {mandatoryStatements.length > 0 && (
+                <div className="flex flex-col gap-1 text-sm">
+                    {mandatoryStatements.map(statement => <p key={statement}>{statement}</p>)}
+                </div>
+            )}
+        </div>
     );
 
     return (
@@ -1948,6 +1983,22 @@ export function TableGenerator({
                         {step.label}
                     </Button>
                 ))}
+                {editorStep === "product" && (
+                    <Sheet>
+                        <SheetTrigger asChild>
+                            <Button type="button" variant="outline" className="lg:hidden">Pré-visualizar tabela</Button>
+                        </SheetTrigger>
+                        <SheetContent side="bottom" className="max-h-[90dvh] gap-0">
+                            <SheetHeader className="pe-12">
+                                <SheetTitle>Prévia da tabela nutricional</SheetTitle>
+                                <SheetDescription>Calculada com os dados atuais do projeto.</SheetDescription>
+                            </SheetHeader>
+                            <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-4">
+                                {renderLivePreview("nutrition-label-container-live-sheet")}
+                            </div>
+                        </SheetContent>
+                    </Sheet>
+                )}
                 <Button type="button" variant="outline" onClick={() => void handleSave()} disabled={saving} className="sm:ml-auto">
                     <Save data-icon="inline-start" aria-hidden="true" />
                     {saving ? "Salvando..." : "Salvar projeto"}
@@ -1957,6 +2008,8 @@ export function TableGenerator({
                 {EDITOR_STEPS.find(step => step.id === editorStep)?.label}
             </h2>
 
+            <div className={cn("min-w-0", showLivePreview && "lg:grid lg:grid-cols-[minmax(0,1fr)_clamp(24rem,35%,34rem)] lg:items-start lg:gap-6")}>
+            <div className="flex min-w-0 flex-col gap-4">
             <section className={cn("editor-workbench-rail", editorStep !== "product" && "hidden")} aria-label="Dados do produto">
                 <div className="editor-workbench-section">
                     <CardHeader className="editor-workbench-section-header px-5 py-4">
@@ -3591,6 +3644,29 @@ export function TableGenerator({
                     </CardContent>
                 </Card>
             )}
+
+            </div>
+            {showLivePreview && (
+                <aside aria-labelledby="live-nutrition-preview-title" className="hidden min-w-0 lg:sticky lg:top-4 lg:block">
+                    <Card className="max-h-[calc(100dvh-5.5rem)] min-h-0 gap-3">
+                        <CardHeader className="px-4">
+                            <h2 id="live-nutrition-preview-title" className="type-heading-xxsmall">Prévia da tabela nutricional</h2>
+                            <p className="text-sm text-muted-foreground">Atualiza enquanto você edita.</p>
+                        </CardHeader>
+                        <CardContent className="min-h-0 overflow-y-auto overscroll-contain px-3">
+                            {renderLivePreview("nutrition-label-container-live")}
+                        </CardContent>
+                        {!generationBlocker && result && (
+                            <CardFooter className="px-4">
+                                <Button type="button" variant="outline" size="sm" onClick={() => showEditorStep("label")}>
+                                    Conferir tabela e lupa
+                                </Button>
+                            </CardFooter>
+                        )}
+                    </Card>
+                </aside>
+            )}
+            </div>
 
             {imageExportData && (
                 <div className="pointer-events-none absolute right-full top-0 z-[-100] w-[1200px] overflow-hidden bg-white opacity-0" aria-hidden>

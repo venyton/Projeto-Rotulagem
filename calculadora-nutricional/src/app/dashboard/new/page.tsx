@@ -18,7 +18,7 @@ export default async function NewTablePage() {
     }
 
     return (
-        <div className="app-page flex flex-col gap-6">
+        <div className="app-page app-page-table-editor flex flex-col gap-6">
             <PageHeader title="Nova tabela nutricional" description="Adicione ingredientes, revise os cálculos e exporte o rótulo final." />
             <Alert className="border-primary/20 bg-primary/5">
                 <Info className="size-4" aria-hidden="true" />
