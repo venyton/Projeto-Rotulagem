@@ -17,11 +17,45 @@ export const LUPA_NUTRIENTS: LupaNutrient[] = [
   { key: "sodio", label: "Sódio", lines: ["SÓDIO"] },
 ];
 
+export const LUPA_COMPOSITION_LABELS = {
+  column: "Coluna única",
+  "right-aligned": "Coluna à direita",
+  "two-plus-one": "2 + 1",
+  "two-plus-two": "2 + 2",
+  "one-plus-many": "Uma linha abaixo de ALTO EM",
+  row: "Linha única",
+} as const;
+
+export type LupaComposition = keyof typeof LUPA_COMPOSITION_LABELS;
+type LupaCell = readonly [column: number, row: number];
+
+const LUPA_GRIDS: Readonly<Record<number, Partial<Record<LupaComposition, readonly LupaCell[]>>>> = {
+  1: { row: [[0, 0], [1, 0]] },
+  2: {
+    "right-aligned": [[0, 0], [1, 0], [1, 1]],
+    "two-plus-one": [[0, 0], [1, 0], [0, 1]],
+    "one-plus-many": [[0, 0], [0, 1], [1, 1]],
+    row: [[0, 0], [1, 0], [2, 0]],
+  },
+  3: {
+    "right-aligned": [[0, 0], [1, 0], [1, 1], [1, 2]],
+    "two-plus-two": [[0, 0], [1, 0], [0, 1], [1, 1]],
+    "one-plus-many": [[0, 0], [0, 1], [1, 1], [2, 1]],
+    row: [[0, 0], [1, 0], [2, 0], [3, 0]],
+  },
+};
+
+export function getLupaCompositions(nutrientCount: number): LupaComposition[] {
+  const grid = LUPA_GRIDS[nutrientCount];
+  return grid ? ["column", ...(Object.keys(grid) as LupaComposition[])] : [];
+}
+
 export type LupaStyleConfig = {
   version: 1;
   panelHeight: number;
   panelWidth: number;
   unit: LupaUnit;
+  composition?: LupaComposition;
 };
 
 export const DEFAULT_LUPA_STYLE_CONFIG: LupaStyleConfig = {
@@ -51,6 +85,9 @@ export type LupaGeometry = {
   lupaOffset: number;
   inclination: number;
   blocks: number;
+  composition: LupaComposition;
+  cells: readonly LupaCell[];
+  columns: number;
 };
 
 export type LupaCalculation = {
@@ -126,6 +163,9 @@ export function normalizeLupaStyleConfig(value: unknown): LupaStyleConfig {
   const defaultWidth = unit === "cm" ? DEFAULT_LUPA_STYLE_CONFIG.panelWidth : DEFAULT_LUPA_STYLE_CONFIG.panelWidth * 10;
   const panelHeight = numberFrom(source.panelHeight);
   const panelWidth = numberFrom(source.panelWidth);
+  const composition = typeof source.composition === "string" && Object.hasOwn(LUPA_COMPOSITION_LABELS, source.composition)
+    ? source.composition as LupaComposition
+    : undefined;
 
   return {
     version: 1,
@@ -136,6 +176,7 @@ export function normalizeLupaStyleConfig(value: unknown): LupaStyleConfig {
     panelWidth: panelWidth !== null && panelWidth >= min && panelWidth <= max
       ? panelWidth
       : defaultWidth,
+    ...(composition && { composition }),
   };
 }
 
@@ -151,7 +192,7 @@ export function getActiveLupaNutrients(status: {
   ].filter(Boolean) as LupaNutrientKey[];
 }
 
-export function geometry(fontPt: number, blocks: number): LupaGeometry {
+export function geometry(fontPt: number, blocks: number, requestedComposition: LupaComposition = "column"): LupaGeometry {
   const Y = CAP_HEIGHT_EM * fontPt * PT_TO_MM;
   const Z = Z_PER_Y * Y;
   const blockW = 8 * Y;
@@ -159,8 +200,13 @@ export function geometry(fontPt: number, blocks: number): LupaGeometry {
   const border = Z;
   const innerMargin = 2 * Z;
   const blockGap = 2 * Z;
-  const totalW = blockW + 2 * innerMargin + 2 * border;
-  const totalH = blocks * blockH + (blocks - 1) * blockGap + 2 * innerMargin + 2 * border;
+  const grid = LUPA_GRIDS[blocks - 1]?.[requestedComposition];
+  const composition = grid ? requestedComposition : "column";
+  const cells = grid ?? Array.from({ length: blocks }, (_, row): LupaCell => [0, row]);
+  const columns = 1 + Math.max(...cells.map(([column]) => column));
+  const rows = 1 + Math.max(...cells.map(([, row]) => row));
+  const totalW = columns * (blockW + blockGap) - blockGap + 2 * (innerMargin + border);
+  const totalH = rows * (blockH + blockGap) - blockGap + 2 * (innerMargin + border);
 
   return {
     fontPt,
@@ -182,12 +228,10 @@ export function geometry(fontPt: number, blocks: number): LupaGeometry {
     lupaOffset: Z,
     inclination: 30,
     blocks,
+    composition,
+    cells,
+    columns,
   };
-}
-
-function areaAt(fontPt: number, blocks: number) {
-  const result = geometry(fontPt, blocks);
-  return result.totalW * result.totalH;
 }
 
 export function calculateLupa(
@@ -228,6 +272,14 @@ export function calculateLupa(
     achievedPercent: null,
   };
 
+  if (configInput && typeof configInput === "object" && (
+    ("panelHeight" in configInput && configInput.panelHeight !== config.panelHeight)
+    || ("panelWidth" in configInput && configInput.panelWidth !== config.panelWidth)
+  )) {
+    messages.push("Informe altura e largura do painel principal dentro do intervalo aceito.");
+    return base;
+  }
+
   if (nutrients.length === 0) {
     messages.push("Sem nutriente em teor elevado, não há lupa frontal aplicável para esta tabela.");
     return { ...base, status: "not-applicable" };
@@ -241,15 +293,9 @@ export function calculateLupa(
     return { ...base, status: "optional" };
   }
 
-  let low = 0.5;
-  let high = 400;
-  for (let index = 0; index < 200; index += 1) {
-    const middle = (low + high) / 2;
-    if (areaAt(middle, blocks) < base.requiredAreaMm2) low = middle;
-    else high = middle;
-  }
-
-  const percentageFontPt = Math.ceil(high * 100) / 100;
+  const unitGeometry = geometry(1, blocks, config.composition);
+  const unitArea = unitGeometry.totalW * unitGeometry.totalH;
+  const percentageFontPt = Math.ceil(Math.sqrt(base.requiredAreaMm2 / unitArea) * 100) / 100;
   let fontPt = percentageFontPt;
   let status: LupaCalculation["status"] = "calculated";
   let adjustment: LupaCalculation["adjustment"] = "none";
@@ -266,7 +312,7 @@ export function calculateLupa(
     messages.push(`O percentual resultaria em ${percentageFontPt.toFixed(2).replace(".", ",")} pt. Foi aplicado o máximo normativo de ${base.fontMaxPt} pt.`);
   }
 
-  const geom = geometry(fontPt, blocks);
+  const geom = geometry(fontPt, blocks, config.composition);
   const achievedAreaMm2 = geom.totalW * geom.totalH;
   return {
     ...base,
@@ -333,8 +379,6 @@ function buildLupaLayout(geometry: LupaGeometry, nutrients: LupaNutrientKey[]) {
   const fontMm = geometry.fontPt * PT_TO_MM;
   const blockX = geometry.border + geometry.innerMargin;
   const titleY = geometry.border + geometry.innerMargin;
-  const step = geometry.blockH + geometry.blockGap;
-  const nutrientYs = nutrients.map((_, index) => titleY + step * (index + 1));
   const lupa = lupaLocal(geometry);
   const lupaCenter = {
     x: blockX + geometry.lupaOffset - lupa.bounds.minX,
@@ -351,19 +395,21 @@ function buildLupaLayout(geometry: LupaGeometry, nutrients: LupaNutrientKey[]) {
 
   nutrients.forEach((key, index) => {
     const nutrient = LUPA_NUTRIENTS.find((item) => item.key === key);
-    if (!nutrient) return;
-    const y = nutrientYs[index];
-    if (y === undefined) return;
-    const centerX = blockX + geometry.blockW / 2;
+    const cell = geometry.cells[index + 1];
+    if (!nutrient || !cell) return;
+    const [column, row] = cell;
+    const x = blockX + column * (geometry.blockW + geometry.blockGap);
+    const y = titleY + row * (geometry.blockH + geometry.blockGap);
+    const centerX = x + geometry.blockW / 2;
     const centerY = y + geometry.blockH / 2;
-    parts.push(`<rect x="${decimal(blockX, 4)}" y="${decimal(y, 4)}" width="${decimal(geometry.blockW, 4)}" height="${decimal(geometry.blockH, 4)}" rx="${decimal(geometry.blockRadius, 4)}" fill="#000"/>`);
+    parts.push(`<rect x="${decimal(x, 4)}" y="${decimal(y, 4)}" width="${decimal(geometry.blockW, 4)}" height="${decimal(geometry.blockH, 4)}" rx="${decimal(geometry.blockRadius, 4)}" fill="#000"/>`);
     nutrient.lines.forEach((line, lineIndex) => {
       const offset = (lineIndex - (nutrient.lines.length - 1) / 2) * 1.35 * geometry.Y;
       parts.push(`<text x="${decimal(centerX, 4)}" y="${decimal(centerY + offset + geometry.Y / 2, 4)}" text-anchor="middle" textLength="${decimal(fitText(line, fontMm, geometry.blockW - 2 * geometry.innerMargin), 4)}" lengthAdjust="spacingAndGlyphs" font-family="${LUPA_FONT_FAMILY}" font-size="${decimal(fontMm, 4)}" font-weight="700" fill="#fff">${svgText(line)}</text>`);
     });
   });
 
-  return { svgBody: parts.join(""), blockX, titleY, nutrientYs, lupa, lupaCenter };
+  return { svgBody: parts.join(""), blockX, titleY };
 }
 
 export function buildLupaSvg(geometry: LupaGeometry, nutrients: LupaNutrientKey[]) {
@@ -408,8 +454,8 @@ export function buildDimensionedLupaSvg(geometry: LupaGeometry, nutrients: LupaN
 
   const originX = paddingLeft;
   const originY = paddingTop;
-  const firstNutrientY = layout.nutrientYs[0] ?? 0;
-  const hasNutrient = layout.nutrientYs.length > 0;
+  const titleBlockTop = originY + layout.titleY;
+  const titleBlockBottom = titleBlockTop + geometry.blockH;
   const blockDimensionY = originY - 1.6 * geometry.Y;
   const totalDimensionY = originY + geometry.totalH + 2.5 * geometry.Y;
   const totalDimensionX = originX + geometry.totalW + 2.2 * geometry.Y;
@@ -430,17 +476,17 @@ export function buildDimensionedLupaSvg(geometry: LupaGeometry, nutrients: LupaN
   drawing.push(`<line x1="${decimal(originX + geometry.totalW)}" y1="${decimal(originY + geometry.totalH)}" x2="${decimal(totalDimensionX)}" y2="${decimal(originY + geometry.totalH)}" stroke="${annotationColor}" stroke-width="${decimal(lineWidth)}" opacity="0.55"/>`);
   drawing.push(verticalDimension(originY, originY + geometry.totalH, totalDimensionX, `H total ${mm(geometry.totalH)}`));
 
-  if (hasNutrient) {
-    drawing.push(`<line x1="${decimal(blockDimensionX)}" y1="${decimal(originY + firstNutrientY)}" x2="${decimal(originX + layout.blockX)}" y2="${decimal(originY + firstNutrientY)}" stroke="${annotationColor}" stroke-width="${decimal(lineWidth)}" opacity="0.55"/>`);
-    drawing.push(`<line x1="${decimal(blockDimensionX)}" y1="${decimal(originY + firstNutrientY + geometry.blockH)}" x2="${decimal(originX + layout.blockX)}" y2="${decimal(originY + firstNutrientY + geometry.blockH)}" stroke="${annotationColor}" stroke-width="${decimal(lineWidth)}" opacity="0.55"/>`);
-    drawing.push(verticalDimension(originY + firstNutrientY, originY + firstNutrientY + geometry.blockH, blockDimensionX, `bloco 3Y = ${mm(geometry.blockH)}`));
+  for (const y of [titleBlockTop, titleBlockBottom]) {
+    drawing.push(`<line x1="${decimal(blockDimensionX)}" y1="${decimal(y)}" x2="${decimal(originX + layout.blockX)}" y2="${decimal(y)}" stroke="${annotationColor}" stroke-width="${decimal(lineWidth)}" opacity="0.55"/>`);
   }
+  drawing.push(verticalDimension(titleBlockTop, titleBlockBottom, blockDimensionX, `bloco 3Y = ${mm(geometry.blockH)}`));
 
   const specificationX = originX + geometry.totalW + 6 * geometry.Y;
   const specificationY = 2.7 * geometry.Y;
   const specificationWidth = width - specificationX - 1.5 * geometry.Y;
   const rowHeight = 1.32 * geometry.Y;
   const specificationRows = [
+    ["Composição", LUPA_COMPOSITION_LABELS[geometry.composition]],
     ["Referência Y", mm(geometry.Y)],
     ["Referência Z", mm(geometry.Z)],
     ["Tipografia", `Arial Narrow Bold ${geometry.fontPt.toFixed(2).replace(".", ",")} pt`],
