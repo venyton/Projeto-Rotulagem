@@ -28,7 +28,7 @@ import {
     UsersRound,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { toast } from "sonner";
 
 import {
@@ -62,9 +62,9 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
     SidebarProvider,
-    SidebarRail,
     SidebarFooter,
     SidebarTrigger,
+    useSidebar,
 } from "@/components/ui/sidebar";
 import { ModeToggle } from "@/components/theme-toggle";
 import { Footer } from "@/components/footer";
@@ -134,6 +134,17 @@ const PRODUCT_NAV_ITEMS: Array<{
     { href: "/dashboard/settings", label: "Configurações", icon: Settings2, moduleKey: SAAS_MODULES.SETTINGS, settingsOnly: true },
 ];
 
+const NAVIGATION_ID = "dashboard-navigation";
+
+function SidebarNavLink(props: ComponentProps<typeof Link>) {
+    const { isMobile, setOpen, setOpenMobile } = useSidebar();
+
+    return <Link {...props} onNavigate={() => {
+        if (isMobile) setOpenMobile(false);
+        else setOpen(false);
+    }} />;
+}
+
 export function DashboardShell({
     children,
     accessibleModules = [],
@@ -155,6 +166,7 @@ export function DashboardShell({
 }) {
     const pathname = usePathname();
     const router = useRouter();
+    const pageViewportRef = useRef<HTMLDivElement>(null);
     const { copy } = useSiteLanguage();
     const [switchingOrganizationId, setSwitchingOrganizationId] = useState<string | null>(null);
     const accessibleModuleSet = new Set(accessibleModules);
@@ -199,6 +211,10 @@ export function DashboardShell({
     const workspaceItems = navItems.filter((item) => !item.settingsOnly);
     const currentOrganization = organizations?.find((organization) => organization.id === activeOrganizationId);
 
+    useEffect(() => {
+        if (!window.location.hash) pageViewportRef.current?.scrollTo(0, 0);
+    }, [pathname]);
+
     async function switchOrganization(organizationId: string) {
         if (organizationId === activeOrganizationId || switchingOrganizationId) return;
         setSwitchingOrganizationId(organizationId);
@@ -218,17 +234,26 @@ export function DashboardShell({
     }
 
     return (
-        <SidebarProvider>
-            <Sidebar collapsible="icon" variant="inset" className="!top-14 !bottom-0 !h-[calc(100svh-3.5rem)]">
-
-                <SidebarContent className={platformAdmin ? "!overflow-y-auto" : undefined}>
+        <SidebarProvider defaultOpen={false}>
+            <Sidebar id={NAVIGATION_ID} collapsible="icon" overlay className="top-14 h-auto">
+              <nav aria-label="Navegação principal" className="flex h-full min-h-0 flex-col">
+                <SidebarContent className="overflow-y-auto overscroll-contain">
                     {platformAdmin ? platformNavGroups.map((group) => (
                         <SidebarGroup key={group.label} className="group-data-[collapsible=icon]:p-[4px]!">
                             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
                             <SidebarGroupContent><SidebarMenu>{group.items.map((item) => {
                                 const Icon = item.icon;
                                 const isActive = item.href === "/admin" ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
-                                return <SidebarMenuItem key={item.href}><SidebarMenuButton asChild isActive={isActive} tooltip={item.label} size="lg" className="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center"><Link href={item.href}><Icon aria-hidden="true" /><span className="group-data-[collapsible=icon]:hidden">{item.label}</span></Link></SidebarMenuButton></SidebarMenuItem>;
+                                return (
+                                    <SidebarMenuItem key={item.href}>
+                                        <SidebarMenuButton asChild isActive={isActive} tooltip={item.label} size="lg" className="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center">
+                                            <SidebarNavLink href={item.href} aria-label={item.label} aria-current={item.href === pathname ? "page" : undefined}>
+                                                <Icon aria-hidden="true" />
+                                                <span className="group-data-[collapsible=icon]:hidden">{item.label}</span>
+                                            </SidebarNavLink>
+                                        </SidebarMenuButton>
+                                    </SidebarMenuItem>
+                                );
                             })}</SidebarMenu></SidebarGroupContent>
                         </SidebarGroup>
                     )) : <SidebarGroup className="group-data-[collapsible=icon]:p-[4px]!">
@@ -242,10 +267,10 @@ export function DashboardShell({
                                     return (
                                         <SidebarMenuItem key={item.href}>
                                             <SidebarMenuButton asChild isActive={currentItem?.href === item.href} tooltip={label} size="lg" className="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center">
-                                                <Link href={item.href}>
+                                                <SidebarNavLink href={item.href} aria-label={label} aria-current={item.href === pathname ? "page" : undefined}>
                                                     <Icon aria-hidden="true" />
                                                     <span className="group-data-[collapsible=icon]:hidden">{label}</span>
-                                                </Link>
+                                                </SidebarNavLink>
                                             </SidebarMenuButton>
                                         </SidebarMenuItem>
                                     );
@@ -260,31 +285,31 @@ export function DashboardShell({
                         {platformAdmin ? (
                             <SidebarMenuItem>
                                 <SidebarMenuButton asChild tooltip="Voltar ao workspace" className="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center">
-                                    <Link href="/dashboard">
+                                    <SidebarNavLink href="/dashboard" aria-label="Voltar ao workspace">
                                         <Home aria-hidden="true" />
                                         <span className="group-data-[collapsible=icon]:hidden">Voltar ao workspace</span>
-                                    </Link>
+                                    </SidebarNavLink>
                                 </SidebarMenuButton>
                             </SidebarMenuItem>
                         ) : null}
                         <SidebarMenuItem>
                             <SidebarMenuButton asChild isActive={isNavActive("/dashboard/profile")} tooltip={copy.profileSecurity} className="group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:justify-center">
-                                <Link href="/dashboard/profile">
+                                <SidebarNavLink href="/dashboard/profile" aria-label={copy.profileSecurity} aria-current={pathname === "/dashboard/profile" ? "page" : undefined}>
                                     <UserCircle2 aria-hidden="true" />
                                     <span className="group-data-[collapsible=icon]:hidden">{copy.profileSecurity}</span>
-                                </Link>
+                                </SidebarNavLink>
                             </SidebarMenuButton>
                         </SidebarMenuItem>
                     </SidebarMenu>
                 </SidebarFooter>
-                <SidebarRail />
+              </nav>
             </Sidebar>
 
-            <SidebarInset className={platformAdmin ? "mt-14 h-[calc(100svh-3.5rem)] min-h-0 min-w-0 overflow-x-clip overflow-y-auto md:!mt-14 md:!mr-0 md:!mb-0 md:!rounded-r-none" : "min-h-0 min-w-0 overflow-hidden pt-14"}>
+            <SidebarInset className="min-h-0 min-w-0 overflow-hidden bg-background pt-14">
                 <header className="app-topbar fixed inset-x-0 top-0 z-30 flex h-14 items-center gap-2 border-b px-2 sm:px-4">
                     <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
-                        <SidebarTrigger aria-label="Abrir ou recolher navegação" className="size-8" />
-                        <Link href="/" aria-label="Ir para a tela inicial" className="relative h-8 w-32 shrink-0 rounded-md outline-none ring-ring focus-visible:ring-2">
+                        <SidebarTrigger aria-controls={NAVIGATION_ID} className="size-8" />
+                        <Link href="/" aria-label="Ir para a tela inicial" className="relative h-8 w-24 shrink-0 rounded-md outline-none ring-ring focus-visible:ring-2 sm:w-32">
                             <Image src="/logo.png" alt="SoIZI" fill sizes="128px" priority className="object-contain object-left dark:hidden" />
                             <Image src="/logo-branco.png" alt="SoIZI" fill sizes="128px" priority className="hidden object-contain object-left dark:block" />
                         </Link>
@@ -433,16 +458,16 @@ export function DashboardShell({
                         </DropdownMenu>
                     </div>
                 </header>
-                {platformAdmin ? (
-                    <div className="flex min-w-0 flex-1 flex-col">
-                        <div className="app-page !h-auto !min-h-max !overflow-visible flex flex-1 flex-col gap-6">
-                            {children}
+                <div ref={pageViewportRef} className="dashboard-page-viewport min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+                    {platformAdmin ? (
+                        <div className="flex min-h-full min-w-0 flex-col">
+                            <div className="app-page flex flex-1 flex-col gap-6">
+                                {children}
+                            </div>
+                            <Footer />
                         </div>
-                        <Footer />
-                    </div>
-                ) : (
-                    <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
-                )}
+                    ) : children}
+                </div>
             </SidebarInset>
         </SidebarProvider>
     );

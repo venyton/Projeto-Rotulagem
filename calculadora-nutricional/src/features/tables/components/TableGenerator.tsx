@@ -1004,7 +1004,7 @@ export function TableGenerator({
         if (!focusStepRef.current) return;
         focusStepRef.current = false;
         stepHeadingRef.current?.focus({ preventScroll: true });
-        stepHeadingRef.current?.scrollIntoView({ block: "start" });
+        stepHeadingRef.current?.scrollIntoView({ block: "nearest" });
     }, [editorStep]);
 
     useEffect(() => {
@@ -1913,9 +1913,9 @@ export function TableGenerator({
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0">
                         <p className={PANEL_EYEBROW_CLASS}>Editor de tabela nutricional</p>
-                        <h1 className="mt-1 line-clamp-2 break-words text-xl font-semibold text-foreground [overflow-wrap:anywhere] lg:truncate">
+                        <p className="mt-1 line-clamp-2 break-words text-xl font-semibold text-foreground [overflow-wrap:anywhere] lg:truncate">
                             {title.trim() || "Nova tabela nutricional"}
-                        </h1>
+                        </p>
                     </div>
                     <div className="grid grid-cols-3 gap-2 text-xs lg:flex lg:flex-wrap lg:justify-end">
                         <div className="editor-table-metric">
@@ -1953,12 +1953,12 @@ export function TableGenerator({
                     {saving ? "Salvando..." : "Salvar projeto"}
                 </Button>
             </nav>
-            <h2 id="editor-step-heading" ref={stepHeadingRef} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold">
+            <h2 id="editor-step-heading" ref={stepHeadingRef} tabIndex={-1} className="scroll-m-4 text-lg font-semibold">
                 {EDITOR_STEPS.find(step => step.id === editorStep)?.label}
             </h2>
 
             <section className={cn("editor-workbench-rail", editorStep !== "product" && "hidden")} aria-label="Dados do produto">
-                <Card className="editor-workbench-section overflow-hidden">
+                <div className="editor-workbench-section">
                     <CardHeader className="editor-workbench-section-header px-5 py-4">
                         <div className="flex items-center justify-between gap-3">
                             <div>
@@ -2526,53 +2526,51 @@ export function TableGenerator({
                                     </div>
                                 </div>
 
-                                <div className="overflow-x-auto rounded-lg border bg-card">
-                                    <Table className="min-w-[42rem]">
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>Aminoácido</TableHead>
-                                                <TableHead className="text-right">Perfil (mg/100 g)</TableHead>
-                                                <TableHead className="text-right">Anexo XXI (mg/g prot.)</TableHead>
-                                                <TableHead className="text-right">Calculado</TableHead>
-                                                <TableHead>Status</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
-                                            {AMINO_ACID_REFERENCE_PROFILE.map((reference) => {
-                                                const row = aminoAcidResults.find((item) => item.key === reference.key);
-                                                const calculated = row?.calculatedMgPerGProtein;
-                                                return (
-                                                    <TableRow key={reference.key}>
-                                                        <TableCell className="font-medium">{reference.label}</TableCell>
-                                                        <TableCell>
-                                                            <Input
-                                                                type="text"
-                                                                inputMode="decimal"
-                                                                value={aminoAcidProfile[reference.key]}
-                                                                onChange={(event) => updateAminoAcidProfile(reference.key, event.target.value)}
-                                                                placeholder="0"
-                                                                className="h-8 text-right"
-                                                            />
-                                                        </TableCell>
-                                                        <TableCell className="text-right">{reference.referenceMgPerGProtein}</TableCell>
-                                                        <TableCell className="text-right">
-                                                            {calculated === null || calculated === undefined ? "-" : calculated.toFixed(1)}
-                                                        </TableCell>
-                                                        <TableCell>
-                                                            {row?.compliant === null ? (
-                                                                <Badge variant="secondary">Sem dado</Badge>
-                                                            ) : row?.compliant ? (
-                                                                <Badge variant="success">Dentro</Badge>
-                                                            ) : (
-                                                                <Badge variant="destructive">Fora</Badge>
-                                                            )}
-                                                        </TableCell>
-                                                    </TableRow>
-                                                );
-                                            })}
-                                        </TableBody>
-                                    </Table>
-                                </div>
+                                <Table className="min-w-[42rem]" containerProps={{ role: "region", "aria-label": "Perfil de aminoácidos", tabIndex: 0, className: "rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring" }}>
+                                    <TableHeader>
+                                        <TableRow>
+                                            <TableHead>Aminoácido</TableHead>
+                                            <TableHead className="text-right">Perfil (mg/100 g)</TableHead>
+                                            <TableHead className="text-right">Anexo XXI (mg/g prot.)</TableHead>
+                                            <TableHead className="text-right">Calculado</TableHead>
+                                            <TableHead>Status</TableHead>
+                                        </TableRow>
+                                    </TableHeader>
+                                    <TableBody>
+                                        {AMINO_ACID_REFERENCE_PROFILE.map((reference) => {
+                                            const row = aminoAcidResults.find((item) => item.key === reference.key);
+                                            const calculated = row?.calculatedMgPerGProtein;
+                                            return (
+                                                <TableRow key={reference.key}>
+                                                    <TableCell className="font-medium">{reference.label}</TableCell>
+                                                    <TableCell>
+                                                        <Input
+                                                            type="text"
+                                                            inputMode="decimal"
+                                                            value={aminoAcidProfile[reference.key]}
+                                                            onChange={(event) => updateAminoAcidProfile(reference.key, event.target.value)}
+                                                            placeholder="0"
+                                                            className="h-8 text-right"
+                                                        />
+                                                    </TableCell>
+                                                    <TableCell className="text-right">{reference.referenceMgPerGProtein}</TableCell>
+                                                    <TableCell className="text-right">
+                                                        {calculated === null || calculated === undefined ? "-" : calculated.toFixed(1)}
+                                                    </TableCell>
+                                                    <TableCell>
+                                                        {row?.compliant === null ? (
+                                                            <Badge variant="secondary">Sem dado</Badge>
+                                                        ) : row?.compliant ? (
+                                                            <Badge variant="success">Dentro</Badge>
+                                                        ) : (
+                                                            <Badge variant="destructive">Fora</Badge>
+                                                        )}
+                                                    </TableCell>
+                                                </TableRow>
+                                            );
+                                        })}
+                                    </TableBody>
+                                </Table>
                             </div>
                             )}
                         </div>
@@ -2597,41 +2595,39 @@ export function TableGenerator({
                             </div>
                             <CollapsibleContent className="flex flex-col gap-3 p-4">
                                 {nutritionClaims.length > 0 ? (
-                                    <div className="overflow-x-auto rounded-lg border bg-card">
-                                        <Table className="min-w-[46rem]">
-                                            <TableHeader>
-                                                <TableRow>
-                                                    <TableHead>Alegação</TableHead>
-                                                    <TableHead>Critério</TableHead>
-                                                    <TableHead>Resultado</TableHead>
-                                                    <TableHead>Status</TableHead>
-                                                </TableRow>
-                                            </TableHeader>
-                                            <TableBody>
-                                                {nutritionClaims.map((claim) => {
-                                                    const style = CLAIM_STATUS_STYLES[claim.status];
-                                                    return (
-                                                        <TableRow key={claim.key}>
-                                                            <TableCell>
-                                                                <div className="font-medium">{claim.label}</div>
-                                                                <div className="text-xs text-muted-foreground">{claim.group}</div>
-                                                            </TableCell>
-                                                            <TableCell className="text-xs leading-relaxed">{claim.criterion}</TableCell>
-                                                            <TableCell className="text-xs leading-relaxed">
-                                                                <div>{claim.evidence}</div>
-                                                                {claim.note && <div className="mt-1 text-muted-foreground">{claim.note}</div>}
-                                                            </TableCell>
-                                                            <TableCell>
-                                                                <Badge variant="outline" className={style.className}>
-                                                                    {style.label}
-                                                                </Badge>
-                                                            </TableCell>
-                                                        </TableRow>
-                                                    );
-                                                })}
-                                            </TableBody>
-                                        </Table>
-                                    </div>
+                                    <Table className="min-w-[46rem]" containerProps={{ role: "region", "aria-label": "Alegações nutricionais", tabIndex: 0, className: "rounded-lg border bg-card focus-visible:outline-2 focus-visible:outline-ring" }}>
+                                        <TableHeader>
+                                            <TableRow>
+                                                <TableHead>Alegação</TableHead>
+                                                <TableHead>Critério</TableHead>
+                                                <TableHead>Resultado</TableHead>
+                                                <TableHead>Status</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {nutritionClaims.map((claim) => {
+                                                const style = CLAIM_STATUS_STYLES[claim.status];
+                                                return (
+                                                    <TableRow key={claim.key}>
+                                                        <TableCell>
+                                                            <div className="font-medium">{claim.label}</div>
+                                                            <div className="text-xs text-muted-foreground">{claim.group}</div>
+                                                        </TableCell>
+                                                        <TableCell className="text-xs leading-relaxed">{claim.criterion}</TableCell>
+                                                        <TableCell className="text-xs leading-relaxed">
+                                                            <div>{claim.evidence}</div>
+                                                            {claim.note && <div className="mt-1 text-muted-foreground">{claim.note}</div>}
+                                                        </TableCell>
+                                                        <TableCell>
+                                                            <Badge variant="outline" className={style.className}>
+                                                                {style.label}
+                                                            </Badge>
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                        </TableBody>
+                                    </Table>
                                 ) : (
                                     <Empty className="min-h-24 border">
                                         <EmptyHeader>
@@ -2726,9 +2722,9 @@ export function TableGenerator({
                             )}
                         </div>
                     </CardContent>
-                </Card>
+                </div>
 
-                <Card className="editor-workbench-section overflow-hidden">
+                <div className="editor-workbench-section">
                     <CardHeader className="editor-workbench-section-header px-5 py-4">
                         <div className="flex min-w-0 flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
                             <div className="inline-flex min-w-0 items-center gap-2">
@@ -2800,9 +2796,9 @@ export function TableGenerator({
                         </div>
                     </CardContent>
                     )}
-                </Card>
+                </div>
 
-                <Card className="editor-workbench-section overflow-hidden">
+                <div className="editor-workbench-section">
                     <CardHeader className="editor-workbench-section-header px-5 py-4">
                         <div className="flex items-center justify-between gap-2">
                             <div className="inline-flex min-w-0 items-center gap-2">
@@ -2866,7 +2862,7 @@ export function TableGenerator({
                         </fieldset>
                     </CardContent>
                     )}
-                </Card>
+                </div>
 
             </section>
             {editorStep === "product" && (
